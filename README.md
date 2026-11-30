@@ -1288,6 +1288,34 @@ people can register (`ready_curtains.registered_by`). Storage keeps a copy of ev
 Files that failed to copy show `drive_error` and are retried by the cron.
 SQL: `supabase/sql/20261123_ready_curtains.sql` (applied; plus the helper functions `fn_rc_set_secret` / `fn_rc_run_sync`).
 
+## Reverse Invoices (30 Nov 2026)
+
+`#/rinv`, a Home tile (🧮). From 30 Nov 2026 Kurtains send each PO with a priced **Contractor Purchase Order**
+PDF (unit cost, cost without VAT, PO total). Finance bills from those, so each PO PDF is a reverse invoice.
+SQL: `supabase/sql/20261130_reverse_invoices.sql` (applied).
+
+| Step | Where |
+|---|---|
+| PO email imported; the priced PDF goes to Drive `HI/Kurtains PO` as `<order>_<PO>_v<n>.pdf` (n = the order's 1st, 2nd… PO) and to Storage `checklists/<order>/<PO>-po.pdf` | `ingestion-agent/agent.py` `save_po_pdf` |
+| Every 5-minute pass: each imported `PO-CON-…` PO without a row is re-read from its email, the PDF parsed (header, priced lines, total) and written; line amounts must add up to the printed total or the row is marked **Check figures** | `ingestion-agent/reverse_invoice.py` `sweep` → `reverse_invoice`, `reverse_invoice_line` |
+| Screen: filters, stat tiles (ex VAT, VAT 5%, with VAT), sortable table, lines + history per PO, bulk status, finance ref, Excel (sheets *Purchase orders* + *Lines*) | `js/mod-rinv.js`, `v_reverse_invoice` |
+
+**Statuses:** New (default), Processed, Review, On hold, Cancelled - set on any number of ticked rows at once, with an
+optional note, through `fn_rinv_set_status`; every change is in `reverse_invoice_event` (who, when, from → to, note).
+The ✎ on a row sets finance's own invoice reference and the note (`fn_rinv_set_ref`). A re-read of a PO never resets
+status, note or reference.
+
+**Who can change them:** `ops` and the **`finance`** role (added 30 Nov 2026). `finance` reads every screen and writes
+nothing else - `fn_is_viewer()` still says `role <> 'ops'` - but `fn_rinv_guard()` lets it through on these two functions.
+Both are in `VIEWER_ALLOWED` in `js/api.js` so the client lets the call out; the database decides.
+
+**Filters:** search (PO, order, ORD ref, customer, phone, SKU, finance ref, note), status chips with counts, PO date
+and install date ranges (+ quick ranges), city, supplier, PO versions (latest per order / all / orders with several POs /
+superseded only), data check (figures to check / free 0.00 lines / no PDF), finance ref yes/no, SKU, amount range.
+
+**VAT** is computed at 5% in the view; the PDF only prints the cost without VAT. Only curtains POs are read: Floorz
+(flooring) POs come from info@floorz.ae and the agent never fetches them.
+
 ## Edge Functions
 
 The functions in `supabase/functions/` live in **this** repo because they exist only to serve this

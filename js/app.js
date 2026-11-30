@@ -34,6 +34,7 @@ import * as expenses from "./mod-expenses.js";
 import * as finance from "./mod-finance.js";
 import * as tailors from "./mod-tailors.js";
 import * as reviews from "./mod-reviews.js";
+import * as rinv from "./mod-rinv.js";
 import * as punctuality from "./mod-punctuality.js";
 import * as fabcalc from "./mod-fabcalc.js";
 
@@ -72,6 +73,8 @@ const ROUTES = {
   tailors:    { key: "nav.tailors",    render: (m) => tailors.render(m) },
   // 5-star reviews from the WhatsApp group "Fixer", per day and per person (10 Nov 2026)
   reviews:    { key: "nav.reviews",    render: (m) => reviews.render(m) },
+  // Kurtains' priced PO PDFs as reverse invoices for finance: filters, bulk status, Excel (30 Nov 2026)
+  rinv:       { key: "nav.rinv",       render: (m) => rinv.render(m) },
   // how early or late each team arrives vs the scheduled time, from the Tookan arrival sheets (18 Nov 2026)
   punctuality: { key: "nav.punctuality", render: (m) => punctuality.render(m) },
   // metres of fabric per curtain from typed-in sizes: straight / inverted, lead band / hemming (19 Nov 2026)
@@ -262,7 +265,7 @@ function queueSheet() {
 
 const TAB_ICON = { home: "🏠", production: "✂️", prep: "🧵", status: "🚚", schedule: "🗓️", stepper: "🧭",
                    transfer: "📦", inventory: "🔩", po: "📄", chotu: "🗣️", menu: "🧭",
-                   dashboard: "📊", reports: "📈", eod: "🌙", audit: "📷", roles: "🔑", isr: "🔁", tailors: "🧵", reviews: "⭐", punctuality: "⏱️", fabcalc: "📐" };
+                   dashboard: "📊", reports: "📈", eod: "🌙", audit: "📷", roles: "🔑", isr: "🔁", tailors: "🧵", reviews: "⭐", rinv: "🧾", punctuality: "⏱️", fabcalc: "📐" };
 
 function paintTabs() {
   const { route: r, params } = readHash();
