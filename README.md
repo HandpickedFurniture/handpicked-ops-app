@@ -1313,6 +1313,19 @@ Both are in `VIEWER_ALLOWED` in `js/api.js` so the client lets the call out; the
 and install date ranges (+ quick ranges), city, supplier, PO versions (latest per order / all / orders with several POs /
 superseded only), data check (figures to check / free 0.00 lines / no PDF), finance ref yes/no, SKU, amount range.
 
+**Price check (30 Nov 2026, user).** Every PO is compared with *our* price for the same order before
+finance processes it: `v_invoice_po_lines` (the product catalog applied the way billing applies it — per metre
+of adjusted width, per piece, roman stitching + fixing), line by line on the shared line number, in the view
+`v_reverse_invoice_check`; `v_reverse_invoice` adds `our_total`, `price_diff` (PDF − ours), `price_check`
+(match / mismatch / not_priced / superseded / no_order) and `price_issues`. A view, so it is always current and
+nothing has to run. Only the order's current version can be compared (`order_lines_final` holds that one only), so
+an older PO of a revised order shows *Older PO version*. Line checks: Same, Kurtains higher / lower, Different
+SKU, Not in our order, No price in our list. The PO total is also checked against our whole order, which catches a
+line we would bill that the PDF left out. The screen shows an *Our price* column, a *Price check* filter, two stat
+tiles, both sides per line in the expanded row, a warning in the Processed dialog, and both sets of columns in
+the Excel. The lateral joins carry `limit 1` on purpose: without it Postgres flattened the per-line lookup into a
+whole-table hash join (270 ms for 8 POs instead of 2 ms).
+
 **VAT** is computed at 5% in the view; the PDF only prints the cost without VAT. Only curtains POs are read: Floorz
 (flooring) POs come from info@floorz.ae and the agent never fetches them.
 

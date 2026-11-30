@@ -10,7 +10,13 @@
  * Writes go through fn_rinv_set_status / fn_rinv_set_ref, which accept 'ops' and 'finance' accounts
  * only (the 'finance' role is read-only everywhere else). VAT is shown at the UAE 5%, computed in
  * v_reverse_invoice: the PDF prints the cost WITHOUT VAT only.
- * See supabase/sql/20261130_reverse_invoices.sql.
+ *
+ * Price check (30 Nov 2026, user): every PO is compared with OUR price for the same order - the
+ * product catalog applied the way billing applies it (v_invoice_po_lines) - line by line, so finance
+ * can see before processing whether Kurtains' PO pays what our price list says. It is a view
+ * (v_reverse_invoice_check / v_reverse_invoice.price_check), so it is always current and nothing has
+ * to run. Only the order's current version can be compared; older POs of a revised order say so.
+ * See supabase/sql/20261130_reverse_invoices.sql and 20261130_reverse_invoice_price_check.sql.
  */
 import { apiAll, rpc, isSignedIn, isViewer, currentRole } from "./api.js";
 import { esc, el, toast, loading, fmtDate, fmtDateTime, today, modal, downloadXlsx, chip } from "./ui.js";
@@ -22,6 +28,24 @@ const STATUS = {
   on_hold:   { label: "On hold",   tone: "wait" },
   cancelled: { label: "Cancelled", tone: "bad" },
 };
+const PRICE = {
+  mismatch:   { label: "Differs from our price", tone: "bad" },
+  not_priced: { label: "Line not in our price list", tone: "warn" },
+  match:      { label: "Matches our price", tone: "ok" },
+  superseded: { label: "Older PO version", tone: "mute" },
+  no_order:   { label: "Order not imported", tone: "warn" },
+};
+const LINE = {
+  match:       ["Same", "ok"],
+  pdf_higher:  ["Kurtains higher", "bad"],
+  pdf_lower:   ["Kurtains lower", "bad"],
+  sku_differs: ["Different SKU", "bad"],
+  no_line:     ["Not in our order", "bad"],
+  not_priced:  ["No price in our list", "warn"],
+  superseded:  ["Older version", "mute"],
+  no_order:    ["Order not imported", "warn"],
+};
+const ISSUE = new Set(["mismatch", "not_priced"]);
 const money = (v) => v === null || v === undefined || v === "" ? "—"
   : Number(v).toLocaleString("en-AE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const n = (v) => Number(v || 0);
@@ -29,7 +53,7 @@ const isoShift = (iso, d) => { const [y, m, x] = iso.split("-").map(Number); ret
 const canEdit = () => !isViewer() || currentRole() === "finance";
 
 const BLANK = { q: "", status: [], from: "", to: "", ifrom: "", ito: "", city: "", supplier: "",
-                version: "latest", check: "", ref: "", min: "", max: "", sku: "" };
+                version: "latest", check: "", price: "", ref: "", min: "", max: "", sku: "" };
 let F = { ...BLANK };
 let ROWS = [];
 let SORT = { col: "po_date", dir: -1 };
@@ -73,6 +97,8 @@ function match(r, skip) {
   if (F.check === "bad" && r.parse_ok) return false;
   if (F.check === "zero" && !(n(r.zero_lines) > 0)) return false;
   if (F.check === "nopdf" && r.pdf_url) return false;
+  if (F.price === "issue" && !ISSUE.has(r.price_check)) return false;
+  if (F.price && F.price !== "issue" && r.price_check !== F.price) return false;
   if (F.ref === "yes" && !r.finance_ref) return false;
   if (F.ref === "no" && r.finance_ref) return false;
   if (F.min !== "" && n(r.total_ex_vat) < Number(F.min)) return false;
@@ -87,6 +113,7 @@ const SORTERS = {
   customer_name: (r) => (r.customer_name || "").toLowerCase(), city: (r) => r.city || "",
   install_date: (r) => r.install_date || "", line_count: (r) => n(r.line_count),
   total_ex_vat: (r) => n(r.total_ex_vat), total_inc_vat: (r) => n(r.total_inc_vat),
+  price_diff: (r) => (r.price_check === "mismatch" ? 2 : r.price_check === "not_priced" ? 1 : 0) * 1e9 + Math.abs(n(r.price_diff)),
   status: (r) => Object.keys(STATUS).indexOf(r.status), finance_ref: (r) => r.finance_ref || "",
   email_at: (r) => r.email_at || "",
 };
@@ -122,6 +149,9 @@ function paintFilters(mount) {
       <div><label class="f">Data check</label><select name="check">
         ${[["", "All"], ["bad", "Needs a check (figures)"], ["zero", "Has free (0.00) lines"], ["nopdf", "No PDF link"]]
           .map(([v, l]) => `<option value="${v}" ${F.check === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+      <div><label class="f">Price check</label><select name="price">
+        ${[["", "All"], ["issue", "Needs a look (differs or not priced)"], ["mismatch", "Differs from our price"], ["not_priced", "Line not in our price list"], ["match", "Matches our price"], ["superseded", "Older PO version"]]
+          .map(([v, l]) => `<option value="${v}" ${F.price === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <div><label class="f">Finance ref</label><select name="ref">
         ${[["", "Any"], ["yes", "Has a ref"], ["no", "No ref yet"]].map(([v, l]) => `<option value="${v}" ${F.ref === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <div><label class="f">SKU</label><input type="text" name="sku" value="${esc(F.sku)}" placeholder="e.g. AC-17"></div>
@@ -177,7 +207,9 @@ function paintBody(mount) {
     <div class="stat"><span class="sn">${money(sum("vat_5"))}</span><span class="sl">VAT 5%</span></div>
     <div class="stat"><span class="sn">${money(sum("total_inc_vat"))}</span><span class="sl">AED with VAT</span></div>
     <div class="stat"><span class="sn">${rows.filter((r) => r.status === "new").length}</span><span class="sl">still New</span></div>
-    <div class="stat"><span class="sn">${rows.filter((r) => !r.parse_ok).length}</span><span class="sl">need a check</span></div></div>`));
+    <div class="stat"><span class="sn">${rows.filter((r) => r.price_check === "mismatch").length}</span><span class="sl">differ from our price</span></div>
+    <div class="stat"><span class="sn">${money(rows.filter((r) => r.price_check === "mismatch").reduce((a, r) => a + n(r.price_diff), 0))}</span><span class="sl">AED difference (PDF − ours)</span></div>
+    <div class="stat"><span class="sn">${rows.filter((r) => !r.parse_ok).length}</span><span class="sl">PDF needs a check</span></div></div>`));
 
   const card = el(`<div class="card">
     <div class="spread" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
@@ -187,7 +219,7 @@ function paintBody(mount) {
         <button class="btn ghost sm" data-reload>↻ Refresh</button>
       </div>
     </div>
-    <div class="muted" style="font-size:12px;margin-bottom:8px">Read from each PO email's PDF within 5 minutes of it arriving. Amounts are Kurtains' cost without VAT; VAT is added at 5%.
+    <div class="muted" style="font-size:12px;margin-bottom:8px">Read from each PO email's PDF within 5 minutes of it arriving. Amounts are Kurtains' cost without VAT; VAT is added at 5%. <b>Our price</b> is the same order priced from our price list - check it before processing.
       ${ed ? "Tick rows to set a status on all of them at once." : "Your account can view this list but not change it."}</div>
     <div class="selbar" hidden>
       <b class="selcount"></b>
@@ -199,7 +231,7 @@ function paintBody(mount) {
       ${ed ? `<th class="selcol"><input type="checkbox" data-selall aria-label="Select all shown"></th>` : ""}
       ${th("po_number", "PO")}${th("order_id", "Order")}${th("po_date", "PO date")}${th("customer_name", "Customer")}
       ${th("city", "City")}${th("install_date", "Install")}${th("line_count", "Lines")}
-      ${th("total_ex_vat", "Ex VAT", true)}${th("total_inc_vat", "With VAT", true)}${th("status", "Status")}${th("finance_ref", "Finance ref")}<th></th>
+      ${th("total_ex_vat", "Ex VAT", true)}${th("price_diff", "Our price", true)}${th("total_inc_vat", "With VAT", true)}${th("status", "Status")}${th("finance_ref", "Finance ref")}<th></th>
     </tr></thead><tbody></tbody></table></div>
     ${rows.length ? "" : `<div class="muted" style="padding:14px">No purchase orders match these filters.</div>`}
   </div>`);
@@ -267,6 +299,7 @@ function rowHtml(r, ed) {
     <td style="white-space:nowrap">${esc(fmtDate(r.install_date))}<div class="muted" style="font-size:11px">${esc(r.install_slot || "")}</div></td>
     <td style="text-align:center">${esc(r.line_count ?? "—")}</td>
     <td style="text-align:right;white-space:nowrap"><b>${money(r.total_ex_vat)}</b></td>
+    <td style="text-align:right;white-space:nowrap">${priceCell(r)}</td>
     <td style="text-align:right;white-space:nowrap">${money(r.total_inc_vat)}</td>
     <td>${chip(s.label, s.tone)}${r.status_note ? `<div class="muted" style="font-size:11px;max-width:180px">${esc(r.status_note)}</div>` : ""}</td>
     <td>${esc(r.finance_ref || "")}${ed ? ` <button class="btn ghost sm" data-ref="${r.id}" title="Set finance ref / note">✎</button>` : ""}</td>
@@ -274,11 +307,24 @@ function rowHtml(r, ed) {
   </tr>`;
 }
 
+function priceCell(r) {
+  const p = PRICE[r.price_check];
+  if (!p) return `<span class="muted">—</span>`;
+  const d = n(r.price_diff);
+  const label = r.price_check === "mismatch" ? `${d > 0 ? "+" : "−"}${money(Math.abs(d))} vs ours`
+    : r.price_check === "not_priced" ? `${r.price_issues} line${n(r.price_issues) === 1 ? "" : "s"} not priced`
+    : r.price_check === "match" ? "✓ Same" : p.label;
+  return `${r.price_check === "superseded" || r.price_check === "no_order" ? "" : `${money(r.our_total)}<br>`}${chip(label, p.tone)}`;
+}
+
 function detailRow(r, ed) {
-  const span = ed ? 13 : 12;
+  const span = ed ? 14 : 13;
   const tr = el(`<table><tbody><tr class="detail"><td colspan="${span}" style="background:#f7fafb"><div class="muted">Loading lines…</div></td></tr></tbody></table>`).querySelector("tr");
   const td = tr.querySelector("td");
-  loadLines(r.id).then(({ lines, events }) => {
+  loadLines(r.id).then(({ lines, checks, events }) => {
+    const chk = new Map(checks.map((c) => [c.line_no, c]));
+    const p = PRICE[r.price_check];
+    const lineIssues = checks.filter((c) => !["match", "superseded", "no_order"].includes(c.check_status)).length;
     td.innerHTML = `
       <div class="row" style="gap:18px;flex-wrap:wrap;font-size:12px;margin-bottom:8px">
         <span><b>Site:</b> ${esc(r.install_site || "—")}</span>
@@ -287,14 +333,27 @@ function detailRow(r, ed) {
         <span><b>Email:</b> ${esc(fmtDateTime(r.email_at))}</span>
         ${r.parse_note ? `<span style="color:var(--bad,#b3261e)"><b>Note from reading the PDF:</b> ${esc(r.parse_note)}</span>` : ""}
       </div>
+      ${p ? `<div class="card" style="margin:0 0 8px;padding:8px 10px;font-size:13px">${chip(p.label, p.tone)}
+        ${r.price_check === "superseded" ? " This PO was replaced by a later version of the order, so only the latest one can be compared with our price."
+          : r.price_check === "no_order" ? " The order itself is not in the database, so there is nothing to price it from."
+          : ` Kurtains' PDF <b>AED ${money(r.total_ex_vat)}</b> · our price <b>AED ${money(r.our_total)}</b> · difference <b>${money(r.price_diff)}</b>`
+            + (r.price_check === "mismatch" && !lineIssues ? " - every PDF line matches, so the difference is a line in our order that the PDF does not have." : "")}</div>` : ""}
       <table class="dense"><thead><tr><th>#</th><th>SKU</th><th>Product</th><th>Window / area</th><th>Unit</th>
-        <th style="text-align:right">Qty</th><th style="text-align:right">Unit cost</th><th style="text-align:right">Ex VAT</th></tr></thead><tbody>
-        ${lines.map((l) => `<tr><td>${l.line_no}</td><td>${esc(l.sku || "")}</td><td>${esc(l.product || "")}
-            ${l.details ? `<div class="muted" style="font-size:11px">${esc(l.details)}</div>` : ""}</td>
+        <th style="text-align:right">Qty</th><th style="text-align:right">Unit cost</th><th style="text-align:right">Ex VAT (PDF)</th>
+        <th style="text-align:right">Our qty</th><th style="text-align:right">Our unit</th><th style="text-align:right">Our price</th><th style="text-align:right">Diff</th><th>Check</th></tr></thead><tbody>
+        ${lines.map((l) => { const c = chk.get(l.line_no) || {}; const lc = LINE[c.check_status] || ["—", "mute"]; const bad = !["match", "superseded", "no_order", undefined].includes(c.check_status);
+          return `<tr${bad ? ' style="background:#fff4f2"' : ""}><td>${l.line_no}</td><td>${esc(l.sku || "")}${c.our_sku && c.check_status === "sku_differs" ? `<div class="muted" style="font-size:11px">ours: ${esc(c.our_sku)}</div>` : ""}</td><td>${esc(l.product || "")}
+            ${l.details ? `<div class="muted" style="font-size:11px">${esc(l.details)}</div>` : ""}${c.our_pricing ? `<div class="muted" style="font-size:11px">Our rule: ${esc(c.our_pricing)}</div>` : ""}</td>
           <td>${esc(l.window_name || "")}</td><td>${esc(l.unit || "")}</td>
           <td style="text-align:right">${esc(l.quantity ?? "")}</td><td style="text-align:right">${money(l.unit_cost)}</td>
-          <td style="text-align:right"><b>${money(l.amount)}</b></td></tr>`).join("")}
-        <tr><td colspan="7" style="text-align:right"><b>Total without VAT (PDF)</b></td><td style="text-align:right"><b>${money(r.total_ex_vat)}</b></td></tr>
+          <td style="text-align:right"><b>${money(l.amount)}</b></td>
+          <td style="text-align:right">${c.our_qty ?? "—"}</td><td style="text-align:right">${c.our_unit_cost == null ? "—" : money(c.our_unit_cost)}</td>
+          <td style="text-align:right">${c.our_amount == null ? "—" : money(c.our_amount)}</td>
+          <td style="text-align:right">${c.check_status && !["superseded", "no_order"].includes(c.check_status) && Math.abs(n(c.diff)) > 0.005 ? `<b>${money(c.diff)}</b>` : ""}</td>
+          <td>${chip(lc[0], lc[1])}</td></tr>`; }).join("")}
+        <tr><td colspan="7" style="text-align:right"><b>Total without VAT</b></td><td style="text-align:right"><b>${money(r.total_ex_vat)}</b></td>
+          <td colspan="2" style="text-align:right"><b>Our total</b></td><td style="text-align:right"><b>${r.our_total == null ? "—" : money(r.our_total)}</b></td>
+          <td style="text-align:right"><b>${r.price_diff == null ? "" : money(r.price_diff)}</b></td><td></td></tr>
       </tbody></table>
       ${events.length ? `<div style="margin-top:8px;font-size:12px"><b>History</b><ul style="margin:4px 0 0 18px;padding:0">
         ${events.map((e) => `<li>${esc(fmtDateTime(e.at))} · ${esc(e.by_email || "")} · ${e.from_status === e.to_status ? "" : `${esc(STATUS[e.from_status]?.label || e.from_status || "")} → ${esc(STATUS[e.to_status]?.label || e.to_status)}`}${e.note ? ` · ${esc(e.note)}` : ""}</li>`).join("")}</ul></div>` : ""}`;
@@ -304,11 +363,12 @@ function detailRow(r, ed) {
 
 async function loadLines(id) {
   if (!lineCache.has(id)) {
-    const [lines, events] = await Promise.all([
+    const [lines, checks, events] = await Promise.all([
       apiAll(`/rest/v1/reverse_invoice_line?invoice_id=eq.${id}&select=*&order=line_no`),
+      apiAll(`/rest/v1/v_reverse_invoice_check?invoice_id=eq.${id}&select=*&order=line_no`),
       apiAll(`/rest/v1/reverse_invoice_event?invoice_id=eq.${id}&select=*&order=at.desc`),
     ]);
-    lineCache.set(id, { lines: lines || [], events: events || [] });
+    lineCache.set(id, { lines: lines || [], checks: checks || [], events: events || [] });
   }
   return lineCache.get(id);
 }
@@ -317,7 +377,14 @@ async function loadLines(id) {
 function statusModal(mount, status) {
   const ids = [...selected];
   const s = STATUS[status];
-  const m = modal(`<h3 style="margin-top:0">Mark ${ids.length} PO${ids.length === 1 ? "" : "s"} as ${esc(s.label)}</h3>
+  const sel = ROWS.filter((r) => selected.has(r.id));
+  const differ = sel.filter((r) => r.price_check === "mismatch"), unpriced = sel.filter((r) => r.price_check === "not_priced");
+  const warn = status === "processed" && (differ.length || unpriced.length)
+    ? `<div class="card" style="margin:0 0 10px;padding:8px 10px;border-left:4px solid var(--bad,#b3261e);font-size:13px">
+        ${differ.length ? `<b>${differ.length} of these differ${differ.length === 1 ? "s" : ""} from our price</b> (PDF − ours: AED ${money(differ.reduce((a, r) => a + n(r.price_diff), 0))}): ${esc(differ.map((r) => r.po_number).join(", "))}.<br>` : ""}
+        ${unpriced.length ? `<b>${unpriced.length}</b> ha${unpriced.length === 1 ? "s" : "ve"} a line that is not in our price list: ${esc(unpriced.map((r) => r.po_number).join(", "))}.` : ""}
+      </div>` : "";
+  const m = modal(`<h3 style="margin-top:0">Mark ${ids.length} PO${ids.length === 1 ? "" : "s"} as ${esc(s.label)}</h3>${warn}
     <label class="f">Note (optional, saved on every selected PO)</label>
     <textarea name="note" rows="3" style="width:100%" placeholder="e.g. invoiced in batch 12, waiting for Kurtains to confirm the price"></textarea>
     <div class="row" style="gap:8px;margin-top:12px;justify-content:flex-end">
@@ -363,7 +430,7 @@ async function exportXlsx(rows) {
     const ids = rows.map((r) => r.id);
     const lines = [];
     for (let i = 0; i < ids.length; i += 150) {
-      lines.push(...(await apiAll(`/rest/v1/reverse_invoice_line?invoice_id=in.(${ids.slice(i, i + 150).join(",")})&select=*&order=invoice_id,line_no`) || []));
+      lines.push(...(await apiAll(`/rest/v1/v_reverse_invoice_check?invoice_id=in.(${ids.slice(i, i + 150).join(",")})&select=*&order=invoice_id,line_no`) || []));
     }
     const byId = new Map(rows.map((r) => [r.id, r]));
     const inv = rows.map((r) => ({
@@ -373,7 +440,9 @@ async function exportXlsx(rows) {
       "Install date": r.install_date || "", "Install slot": r.install_slot || "",
       "Production supplier": r.production_supplier || "", "Installation supplier": r.installation_supplier || "",
       "Lines": r.line_count ?? "", "SKUs": r.skus || "", "Currency": r.currency || "AED",
-      "Total ex VAT": n(r.total_ex_vat), "VAT 5%": n(r.vat_5), "Total with VAT": n(r.total_inc_vat),
+      "Total ex VAT": n(r.total_ex_vat), "Our price ex VAT": r.our_total == null ? "" : n(r.our_total),
+      "Difference (PDF - ours)": r.price_diff == null ? "" : n(r.price_diff), "Price check": PRICE[r.price_check]?.label || "",
+      "VAT 5%": n(r.vat_5), "Total with VAT": n(r.total_inc_vat),
       "Status": STATUS[r.status]?.label || r.status, "Status note": r.status_note || "", "Status by": r.status_by || "",
       "Status at": r.status_at ? fmtDateTime(r.status_at) : "", "Finance ref": r.finance_ref || "",
       "Figures check": r.parse_ok ? "OK" : "CHECK", "Reading note": r.parse_note || "",
@@ -382,8 +451,11 @@ async function exportXlsx(rows) {
     const ln = lines.map((l) => {
       const r = byId.get(l.invoice_id) || {};
       return { "PO number": r.po_number, "Order ID": r.order_id, "Customer": r.customer_name || "", "Status": STATUS[r.status]?.label || "",
-        "Line": l.line_no, "SKU": l.sku || "", "Product": l.product || "", "Window / area": l.window_name || "",
-        "Unit": l.unit || "", "Quantity": n(l.quantity), "Unit cost": n(l.unit_cost), "Amount ex VAT": n(l.amount), "Details": l.details || "" };
+        "Line": l.line_no, "SKU": l.pdf_sku || "", "Product": l.product || "", "Window / area": l.window_name || "",
+        "Unit": l.pdf_unit || "", "Quantity": n(l.pdf_qty), "Unit cost": n(l.pdf_unit_cost), "Amount ex VAT (PDF)": n(l.pdf_amount),
+        "Our SKU": l.our_sku || "", "Our pricing rule": l.our_pricing || "", "Our quantity": l.our_qty == null ? "" : n(l.our_qty),
+        "Our unit cost": l.our_unit_cost == null ? "" : n(l.our_unit_cost), "Our amount": l.our_amount == null ? "" : n(l.our_amount),
+        "Difference (PDF - ours)": n(l.diff), "Check": (LINE[l.check_status] || [l.check_status])[0] };
     });
     await downloadXlsx(`Reverse_Invoices_${today()}.xlsx`, [{ name: "Purchase orders", rows: inv }, { name: "Lines", rows: ln }]);
   } catch (e) { toast(e.message || String(e), "bad"); }
