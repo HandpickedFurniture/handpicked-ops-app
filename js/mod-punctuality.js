@@ -4,7 +4,8 @@
  *   Punctuality30 = % of jobs where the team arrived no later than 30 min after the scheduled time.
  *   Punctuality60 = the same with 60 min.            (arriving early counts as punctual)
  * Each is reported for ALL orders and for each team's FIRST order of the day, overall and split by
- * vertical (Kurtains / Floorz), city and team, as line charts and a table by date.
+ * vertical (Kurtains / Floorz), city and team, as a table by date and a summary over the period, then the
+ * late arrivals one task per row, to investigate. (The two line charts were taken off, user, 5 Dec 2026.)
  *
  * Source: three Tookan-export tabs of one Google Sheet, copied into punctuality_job by the
  * punctuality-sync Edge Function (every 3 h, and the Refresh button). The rules (which tasks count,
@@ -14,13 +15,10 @@
 import { apiAll, rpc, isSignedIn, isViewer } from "./api.js";
 import { esc, el, toast, loading, fmtDateTime, downloadXlsx } from "./ui.js";
 
-/* The reference categorical palette, in its fixed order (slot 1 blue, slot 2 orange, ...). Colour follows
- * the entity: Kurtains / Dubai are always slot 1, Floorz / Abu Dhabi slot 2, and a team keeps the slot it was
- * given for as long as it stays on the chart. */
-const PALETTE = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"];
+/* Kurtains / Dubai always come first, Floorz / Abu Dhabi second. */
 const FIXED = { Kurtains: 0, Floorz: 1, Dubai: 0, "Abu Dhabi": 1 };
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const MAX_TEAMS = 8;
+const PAGE = 100;
 
 const short = (d) => `${Number(d.slice(8, 10))} ${MON[Number(d.slice(5, 7)) - 1]}`;
 const isoShift = (iso, d) => { const [y, m, x] = iso.split("-").map(Number); return new Date(Date.UTC(y, m - 1, x + d)).toISOString().slice(0, 10); };
@@ -29,9 +27,10 @@ const pc = (k, n, dec = 0) => (n ? (100 * k / n).toFixed(dec) + "%" : "–");
 const pv = (k, n) => (n ? 100 * k / n : null);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-let F = { preset: "all", from: "", to: "", vertical: "", city: "", by: "overall", pop: "all", measure: 30, gran: "day", teams: null, outcomes: null, sort: { col: "n", dir: -1 } };
-let ROWS = [], RUN = null, SRCS = [], FIRST = "", LAST = "";
-const SLOT = new Map();          // team id -> palette slot
+let F = { preset: "all", from: "", to: "", vertical: "", city: "", by: "overall", pop: "all", measure: 30, gran: "day", outcomes: null, sort: { col: "n", dir: -1 } };
+let ROWS = [], LATE = [], RUN = null, SRCS = [], FIRST = "", LAST = "";
+// the exceptions list has its own narrowing on top of the filters above
+let X = { over: 30, first: false, team: "", q: "", show: PAGE };
 
 export async function render(mount) {
   if (!isSignedIn()) return;
@@ -43,12 +42,13 @@ export async function render(mount) {
 async function load() {
   loading(true, "Loading punctuality…");
   try {
-    const [rows, runs, srcs] = await Promise.all([
+    const [rows, runs, srcs, late] = await Promise.all([
       apiAll("/rest/v1/v_punctuality?select=source,vertical,city,day,week,fleet_id,team,job_id,outcome,minutes_late,counted,p30,p60,first_order&order=day.asc,job_id.asc"),
       apiAll("/rest/v1/punctuality_sync_run?select=at,trigger,error&order=at.desc&limit=1"),
       apiAll("/rest/v1/punctuality_source?select=source,vertical,city,last_read_at,last_rows,last_error&order=source.asc"),
+      apiAll("/rest/v1/v_punctuality_late?select=source,vertical,city,day,fleet_id,team,job_id,order_id,slot,arrived,minutes_late,outcome,counted,first_order,customer_name,client_address&order=day.desc,minutes_late.desc,source.asc,job_id.asc"),
     ]);
-    ROWS = rows || []; RUN = (runs || [])[0] || null; SRCS = srcs || [];
+    ROWS = rows || []; LATE = late || []; RUN = (runs || [])[0] || null; SRCS = srcs || [];
     FIRST = ROWS.length ? ROWS[0].day : ""; LAST = ROWS.length ? ROWS[ROWS.length - 1].day : "";
     applyPreset();
   } catch (e) { toast(e.message || String(e), "bad"); }
@@ -95,25 +95,15 @@ function paint(box) {
     return;
   }
   box.appendChild(statCard(counted));
-  box.appendChild(viewCard(box, counted));
+  box.appendChild(viewCard(box));
   const groups = groupsOf(counted);
-  const chartRows = F.by === "overall" ? counted : popRows(counted);
-  const buckets = [...new Set(chartRows.map(bucketOf))].sort();
+  const buckets = [...new Set((F.by === "overall" ? counted : popRows(counted)).map(bucketOf))].sort();
   // The table by date comes first (user, 19 Nov 2026): straight after the Overall / By vertical / By city /
-  // By team picker, then the charts, then the summary over the period.
+  // By team picker, then the summary over the period, and the late tasks at the bottom.
   box.appendChild(dateCard(box, groups, counted, buckets));
-  // The chart is drawn at the width it will be shown at, so its 11px labels stay 11px: scaling a fixed
-  // 720-wide drawing down to a phone left them about 6px. Side by side only when there is room.
-  const room = box.clientWidth || 800, two = room >= 1100;
-  const W = Math.max(300, Math.min(900, Math.floor((two ? (room - 10) / 2 : room) - 36)));
-  const charts = el(`<div class="pu-charts" style="display:grid;grid-template-columns:${two ? "1fr 1fr" : "1fr"};gap:10px"></div>`);
-  for (const m of [30, 60]) {
-    const series = chartSeries(groups, counted, buckets, m);
-    charts.appendChild(lineChart(m, buckets, series, W));
-  }
-  box.appendChild(charts);
   box.appendChild(summaryCard(box, groups, counted));
   box.appendChild(notesCard(scoped));
+  box.appendChild(lateCard());
 }
 
 /* ------------------------------------------------------------------ filters */
@@ -130,7 +120,7 @@ function filterCard(box) {
     <div><label class="f">to</label><input type="date" name="to" value="${esc(F.to)}" min="${esc(FIRST)}" max="${esc(LAST)}"></div>
     <div><label class="f">Vertical</label><select name="vertical"><option value="">All</option>${verticals.map((v) => `<option ${v === F.vertical ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
     <div><label class="f">City</label><select name="city"><option value="">All</option>${cities.map((c) => `<option ${c === F.city ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></div>
-    <div><label class="f">Chart and table by</label><div class="seg" data-gran>
+    <div><label class="f">Table by</label><div class="seg" data-gran>
       <button data-g="day" class="${F.gran === "day" ? "on" : ""}">Day</button><button data-g="week" class="${F.gran === "week" ? "on" : ""}">Week</button></div></div></div>
     <div style="margin-top:8px"><label class="f">Outcome <span class="muted" style="font-weight:400">(tick one or more)</span></label><div class="seg" data-out>
       <button data-o="" class="${F.outcomes ? "" : "on"}">All <span style="opacity:.7">${inRange.length}</span></button>
@@ -203,34 +193,17 @@ function delta(first, all) {
 /* ------------------------------------------------------------------ breakdown picker */
 const BYS = [["overall", "Overall"], ["vertical", "By vertical"], ["city", "By city"], ["team", "By team"]];
 
-function viewCard(box, counted) {
+function viewCard(box) {
   const card = el(`<div class="card"><div class="row" style="gap:12px;flex-wrap:wrap;align-items:center">
     <div class="seg" data-by>${BYS.map(([k, l]) => `<button data-k="${k}" class="${F.by === k ? "on" : ""}">${l}</button>`).join("")}</div>
-    ${F.by === "overall" ? `<span class="muted" style="font-size:12px">Each chart compares all orders with each team's first order of the day.</span>` : `
+    ${F.by === "overall" ? `<span class="muted" style="font-size:12px">All orders next to each team's first order of the day.</span>` : `
     <div class="row" style="gap:6px;align-items:center"><span class="muted" style="font-size:12px">Orders:</span><div class="seg" data-pop>
       <button data-k="all" class="${F.pop === "all" ? "on" : ""}">All orders</button><button data-k="first" class="${F.pop === "first" ? "on" : ""}">First order of the day</button></div></div>`}</div>
-    ${F.by === "team" ? `<div data-chips style="margin-top:10px"></div>` : ""}</div>`);
-  // Every view keeps the Day / Week choice as it is. (Teams used to open by week on their own, because one
-  // team does only 1-4 jobs a day and its daily line jumps; the user wanted by date, 20 Nov 2026.)
+    ${F.by === "team" && F.gran === "day" ? `<div class="muted" style="font-size:12px;margin-top:8px">A team does only 1-4 jobs a day, so a daily figure can jump between 0% and 100%; Week (top) shows the trend.</div>` : ""}</div>`);
+  // Every view keeps the Day / Week choice as it is. (Teams used to open by week on their own; the user wanted
+  // by date, 20 Nov 2026.)
   card.querySelectorAll("[data-by] button").forEach((b) => b.addEventListener("click", () => { F.by = b.dataset.k; paint(box); }));
   card.querySelectorAll("[data-pop] button").forEach((b) => b.addEventListener("click", () => { F.pop = b.dataset.k; paint(box); }));
-  const chips = card.querySelector("[data-chips]");
-  if (chips) {
-    const groups = groupsOf(counted);
-    const sel = selectedTeams(groups);
-    chips.innerHTML = `<div class="muted" style="font-size:12px;margin-bottom:6px">On the chart (up to ${MAX_TEAMS}) - the tables below always list every team.${F.gran === "day" ? " A team does only 1-4 jobs a day, so a daily line can jump between 0% and 100%; Week (top) shows the trend." : ""}</div>
-      <div class="seg">${groups.map((g) => {
-        const on = sel.includes(g.id), c = on ? PALETTE[SLOT.get(g.id)] : "transparent";
-        return `<button data-team="${esc(g.id)}" class="${on ? "on" : ""}" title="${g.n} jobs counted"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${c};border:1.5px solid ${on ? "#fff" : "#8aa0ab"};margin-right:6px"></span>${esc(g.name)} <span style="opacity:.7">${g.n}</span></button>`;
-      }).join("")}</div>`;
-    chips.querySelectorAll("[data-team]").forEach((b) => b.addEventListener("click", () => {
-      const id = b.dataset.team, cur = selectedTeams(groups);
-      if (cur.includes(id)) { F.teams = cur.filter((x) => x !== id); SLOT.delete(id); }
-      else if (cur.length >= MAX_TEAMS) { toast(`Up to ${MAX_TEAMS} teams on the chart - take one off first`, "bad"); return; }
-      else F.teams = [...cur, id];
-      paint(box);
-    }));
-  }
   return card;
 }
 
@@ -252,127 +225,6 @@ function groupsOf(counted) {
   if (F.by === "team") gs.sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
   else gs.sort((a, b) => (FIXED[a.name] ?? 9) - (FIXED[b.name] ?? 9) || a.name.localeCompare(b.name));
   return gs;
-}
-
-/* The teams drawn on the chart: the ones picked, else the five busiest. A team keeps its colour while it
- * stays selected; a newcomer takes the first colour nobody else on the chart is using. */
-function selectedTeams(groups) {
-  const ids = new Set(groups.map((g) => g.id));
-  // never touched, or every team picked earlier is out of the current filters: the five busiest.
-  // Picked and then all taken off by hand (an empty list) is respected: an empty chart.
-  const stale = F.teams === null || (F.teams.length > 0 && !F.teams.some((id) => ids.has(id)));
-  const sel = stale ? groups.slice(0, 5).map((g) => g.id) : F.teams.filter((id) => ids.has(id)).slice(0, MAX_TEAMS);
-  const taken = new Set();
-  sel.forEach((id) => { const s = SLOT.get(id); if (s != null && !taken.has(s)) taken.add(s); else SLOT.delete(id); });
-  sel.forEach((id) => {
-    if (SLOT.get(id) != null) return;
-    let s = 0; while (taken.has(s)) s++;
-    SLOT.set(id, s); taken.add(s);
-  });
-  return sel;
-}
-
-function colourOf(g) {
-  if (F.by === "team") return PALETTE[SLOT.get(g.id)];
-  return PALETTE[FIXED[g.name] ?? 0];
-}
-
-/* ------------------------------------------------------------------ chart */
-function mkSeries(name, color, dash, rows, buckets, measure) {
-  const by = new Map();
-  for (const r of rows) {
-    const b = bucketOf(r);
-    let a = by.get(b); if (!a) by.set(b, (a = { n: 0, k: 0 }));
-    a.n++; if (measure === 30 ? r.p30 : r.p60) a.k++;
-  }
-  return { name, color, dash, pts: buckets.map((b) => { const a = by.get(b); return a ? { n: a.n, k: a.k, v: 100 * a.k / a.n } : { n: 0, k: 0, v: null }; }) };
-}
-
-function chartSeries(groups, counted, buckets, measure) {
-  if (F.by === "overall") {
-    return [mkSeries("All orders", PALETTE[0], "", counted, buckets, measure),
-            mkSeries("First order", PALETTE[1], "6 4", counted.filter((r) => r.first_order), buckets, measure)];
-  }
-  const sel = F.by === "team" ? selectedTeams(groups) : null;
-  const use = sel ? groups.filter((g) => sel.includes(g.id)) : groups;
-  return use.map((g) => mkSeries(g.name, colourOf(g), "", popRows(g.rows), buckets, measure));
-}
-
-function lineChart(measure, buckets, series, W) {
-  const direct = series.length >= 2 && series.length <= 4 && W >= 520;   // too narrow for names at the line ends: legend only
-  const H = W < 500 ? 220 : 250, L = 40, R = direct ? 112 : 16, T = 14, B = 30;
-  const m = buckets.length;
-  const x = (i) => L + (m < 2 ? (W - L - R) / 2 : (i * (W - L - R)) / (m - 1));
-  const y = (v) => T + (H - T - B) * (1 - v / 100);
-  const grid = [0, 25, 50, 75, 100].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e6ecef" stroke-width="1"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" class="lbl">${v}%</text>`).join("");
-  const every = Math.max(1, Math.ceil(m / (W < 500 ? 5 : 8)));      // fewer date labels on a phone so they do not touch
-  const xl = buckets.map((b, i) => ((i % every === 0 && (m - 1 - i >= every * 0.6 || i === m - 1)) || i === m - 1)
-    ? `<text x="${x(i)}" y="${H - 8}" text-anchor="middle" class="lbl">${esc(bucketLabel(b))}</text>` : "").join("");
-
-  let paths = "", dots = "";
-  for (const s of series) {
-    let seg = [];
-    const flush = () => {
-      if (seg.length >= 2) paths += `<path d="${seg.map((p, j) => `${j ? "L" : "M"}${x(p.i).toFixed(1)},${y(p.v).toFixed(1)}`).join("")}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"${s.dash ? ` stroke-dasharray="${s.dash}"` : ""}/>`;
-      seg = [];
-    };
-    s.pts.forEach((p, i) => {
-      if (p.v == null) { flush(); return; }
-      seg.push({ i, v: p.v });
-      // a day with fewer than 3 jobs is a thin sample: hollow marker. A lone point has no line, so it always gets one.
-      if (p.n < 3) dots += `<circle cx="${x(i)}" cy="${y(p.v)}" r="3.5" fill="#fff" stroke="${s.color}" stroke-width="1.8"/>`;
-    });
-    flush();
-    s.pts.forEach((p, i) => {
-      if (p.v != null && p.n >= 3 && (s.pts[i - 1]?.v == null) && (s.pts[i + 1]?.v == null)) dots += `<circle cx="${x(i)}" cy="${y(p.v)}" r="3.5" fill="${s.color}" stroke="#fff" stroke-width="2"/>`;
-    });
-  }
-
-  // names at the line ends (4 series or fewer), pushed apart so they never overprint
-  let ends = "";
-  if (direct) {
-    const lab = series.map((s) => { let li = -1; s.pts.forEach((p, i) => { if (p.v != null) li = i; }); return li >= m - 3 && li >= 0 ? { s, y: y(s.pts[li].v) } : null; }).filter(Boolean).sort((a, b) => a.y - b.y);
-    for (let i = 1; i < lab.length; i++) if (lab[i].y - lab[i - 1].y < 14) lab[i].y = lab[i - 1].y + 14;
-    ends = lab.map((q) => `<line x1="${W - R + 6}" x2="${W - R + 18}" y1="${q.y}" y2="${q.y}" stroke="${q.s.color}" stroke-width="2"${q.s.dash ? ` stroke-dasharray="${q.s.dash}"` : ""}/>
-      <text x="${W - R + 22}" y="${q.y + 4}" class="lbl" style="fill:#2b3a42">${esc(q.s.name.length > 14 ? q.s.name.slice(0, 13) + "…" : q.s.name)}</text>`).join("");
-  }
-
-  const legend = series.length >= 2 ? `<div class="row" style="gap:14px;flex-wrap:wrap;font-size:12px;margin:2px 0 4px">${series.map((s) =>
-    `<span style="display:inline-flex;align-items:center;gap:6px"><svg width="22" height="8" aria-hidden="true"><line x1="0" x2="22" y1="4" y2="4" stroke="${s.color}" stroke-width="2.5"${s.dash ? ` stroke-dasharray="${s.dash}"` : ""}/></svg>${esc(s.name)}</span>`).join("")}</div>` : "";
-  const popTxt = F.by === "overall" ? "all orders vs first order of the day" : F.pop === "first" ? "first order of the day" : "all orders";
-  const card = el(`<div class="card"><div class="spread" style="margin-bottom:2px;flex-wrap:wrap;gap:4px"><h4>Punctuality${measure}</h4>
-      <span class="muted" style="font-size:12px">% of jobs arriving within ${measure} min · ${esc(popTxt)}</span></div>${legend}
-    <div style="position:relative">
-      <svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Punctuality${measure} by ${F.gran}" xmlns="http://www.w3.org/2000/svg" style="touch-action:pan-y">
-        ${grid}${xl}${paths}${dots}${ends}
-        <line data-cx y1="${T}" y2="${H - B}" stroke="#8aa0ab" stroke-width="1" visibility="hidden"/>
-        <g data-hover></g>
-        <rect data-hit x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/>
-      </svg>
-      <div data-tip class="card" style="position:absolute;pointer-events:none;display:none;padding:7px 10px;font-size:12px;white-space:nowrap;margin:0;box-shadow:0 2px 8px rgba(0,0,0,.12);z-index:3"></div>
-    </div>
-    <div class="muted" style="font-size:11px">Hollow dot = fewer than 3 jobs in that ${F.gran}. Lines break where a group had no jobs. The table below has every value.</div></div>`);
-  const svg = card.querySelector("svg.chart"), tip =card.querySelector("[data-tip]"), cx = card.querySelector("[data-cx]"), hov = card.querySelector("[data-hover]");
-  const move = (ev) => {
-    const b = svg.getBoundingClientRect(), px = ((ev.clientX - b.left) / b.width) * W;
-    const i = Math.max(0, Math.min(m - 1, Math.round(((px - L) / (W - L - R)) * (m - 1))));
-    cx.setAttribute("x1", x(i)); cx.setAttribute("x2", x(i)); cx.setAttribute("visibility", "visible");
-    hov.innerHTML = series.map((s) => (s.pts[i].v == null ? "" : `<circle cx="${x(i)}" cy="${y(s.pts[i].v)}" r="5" fill="${s.color}" stroke="#fff" stroke-width="2"/>`)).join("");
-    const rowsHtml = series.map((s) => {
-      const p = s.pts[i];
-      return `<div style="display:flex;align-items:center;gap:7px;margin-top:3px"><svg width="14" height="6" aria-hidden="true"><line x1="0" x2="14" y1="3" y2="3" stroke="${s.color}" stroke-width="2.5"${s.dash ? ` stroke-dasharray="${s.dash}"` : ""}/></svg>
-        <b style="min-width:34px">${p.v == null ? "–" : Math.round(p.v) + "%"}</b><span class="muted">${esc(s.name)}${p.n ? ` · ${p.k} of ${p.n}` : " · no jobs"}</span></div>`;
-    }).join("");
-    tip.innerHTML = `<b>${esc(F.gran === "week" ? "Week of " + short(buckets[i]) + (partWeek(buckets[i]) ? " (so far)" : "") : short(buckets[i]))}</b>${rowsHtml}`;
-    tip.style.display = "block";
-    const left = (x(i) / W) * b.width;
-    tip.style.left = Math.min(Math.max(0, left + 12), Math.max(0, b.width - tip.offsetWidth)) + "px";
-    tip.style.top = "6px";
-  };
-  const hide = () => { tip.style.display = "none"; cx.setAttribute("visibility", "hidden"); hov.innerHTML = ""; };
-  const hit = card.querySelector("[data-hit]");
-  if (m) { hit.addEventListener("pointermove", move); hit.addEventListener("pointerleave", hide); }
-  return card;
 }
 
 /* ------------------------------------------------------------------ summary over the period */
@@ -483,11 +335,91 @@ function notesCard(scoped) {
     <ul style="margin:8px 0 0 18px;padding:0;font-size:13px;line-height:1.5">
       <li><b>A job counts</b> when the team reached site: outcome <i>Successful</i>, <i>Failed</i> or <i>Arrived</i>, with an arrival time.</li>
       <li><b>Left out${left ? " in this range" : ""}:</b> ${esc(left || "nothing")}. Declined, assigned, accepted and started have no arrival time yet; cancelled jobs carry an “arrived” time that is not a site arrival (many are hours off), and the sheet itself does not treat them as visits.</li>
-      <li><b>Outcome filter:</b> only Successful, Failed and Arrived can be picked, because only they have a real arrival time. Tick one or more to narrow every tile, chart and table to those outcomes; nothing ticked means all three.</li>
+      <li><b>Outcome filter:</b> only Successful, Failed and Arrived can be picked, because only they have a real arrival time. Tick one or more to narrow every tile, table and the late-arrival list to those outcomes; nothing ticked means all three.</li>
       <li><b>Punctuality30 / Punctuality60</b> = jobs where the arrival was no more than 30 / 60 minutes after the scheduled time, ÷ jobs counted. Arriving early counts as on time. The minutes come from the sheet's <i>minutes_late</i>, which compares full date-times (so a task marked arrived days later is correctly very late).</li>
       <li><b>First order</b> = the team's first job of the day (the sheet's <i>first_visit</i>; jobs booked at the same earliest time all count). It measures whether a team starts its day on time, free of delays carried over from earlier jobs.</li>
       <li><b>Teams</b> are Tookan agents tidied to T1, T2…: “Ejaz Ahmad” is Team 5. Dubai T1 and Abu Dhabi T1 are different agents, so they are different teams.</li>
-      <li><b>Small numbers:</b> one team's single day is often 1-4 jobs, so a daily line can jump between 0% and 100%; use Week for a steadier picture.</li>
+      <li><b>Small numbers:</b> one team's single day is often 1-4 jobs, so a daily figure can jump between 0% and 100%; use Week for a steadier picture.</li>
     </ul>
     <div class="muted" style="font-size:12px;margin-top:8px">Data: ${SRCS.map((s) => `${esc(s.vertical)} ${esc(s.city)} ${s.last_rows != null ? Number(s.last_rows).toLocaleString("en-GB") + " tasks" : "not read"}`).join(" · ")}</div></details></div>`);
+}
+
+/* ------------------------------------------------------------------ exceptions: late arrivals, one task per row
+ * (user, 5 Dec 2026: order / task level with team, expected time, actual arrival, to investigate). The rows are
+ * v_punctuality_late = counted jobs more than 30 min late, so the same jobs the percentages above call late. */
+const mins = (t) => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ""); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+const hhmm = (t) => (mins(t) == null ? (t || "–") : String(t).padStart(5, "0"));
+const lateText = (n) => (n < 60 ? `${n} min` : `${Math.floor(n / 60)} h ${String(n % 60).padStart(2, "0")} min`);
+/* minutes_late is a full date-time difference, `arrived` only a clock time: say when it was a later day. */
+const daysAfter = (r) => { const s = mins(r.slot); return s == null ? 0 : Math.floor((s + r.minutes_late) / 1440); };
+function checkText(r) {
+  const out = [], s = mins(r.slot), d = daysAfter(r);
+  if (s != null && s < 7 * 60) out.push("Booked time reads before 07:00 - if it was PM, the real delay is 12 h less");
+  if (d > 0) out.push(`Marked arrived ${d} day${d > 1 ? "s" : ""} later`);
+  return out.join(" · ");
+}
+const teamText = (r) => `${r.team || r.fleet_id || "–"} · ${r.city}`;
+
+function lateRows() {
+  const q = X.q.trim().toLowerCase();
+  return LATE.filter((r) => inScope(r) && outcomeOk(r) && r.minutes_late > X.over && (!X.first || r.first_order)
+    && (!X.team || teamText(r) === X.team)
+    && (!q || [r.order_id, r.job_id, r.customer_name, r.client_address].some((v) => String(v || "").toLowerCase().includes(q))));
+}
+
+function lateCard() {
+  const teams = [...new Set(LATE.filter((r) => inScope(r) && outcomeOk(r)).map(teamText))]
+    .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  if (X.team && !teams.includes(X.team)) X.team = "";
+  const card = el(`<div class="card" data-late><div class="spread" style="margin-bottom:6px;flex-wrap:wrap;gap:8px"><h4>Exceptions: late arrivals by task</h4>
+      <button class="btn sm" data-xl>⬇ Excel (exceptions)</button></div>
+    <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+      <div class="seg" data-over><button data-k="30" class="${X.over === 30 ? "on" : ""}">Late over 30 min</button><button data-k="60" class="${X.over === 60 ? "on" : ""}">Late over 60 min</button></div>
+      <div class="seg" data-first><button data-k="" class="${X.first ? "" : "on"}">All orders</button><button data-k="1" class="${X.first ? "on" : ""}">First order of the day</button></div>
+      <select data-team style="width:auto"><option value="">All teams</option>${teams.map((t) => `<option ${t === X.team ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+      <input type="search" data-q placeholder="Order ID, task, customer" value="${esc(X.q)}" style="width:220px;padding:9px 10px;border:1px solid #d5dfe4;border-radius:8px"></div>
+    <div data-body></div></div>`);
+  const body = card.querySelector("[data-body]");
+  const draw = () => {
+    const rows = lateRows(), shown = rows.slice(0, X.show);
+    body.innerHTML = `<div class="muted" style="font-size:12px;margin-bottom:6px">${rows.length.toLocaleString("en-GB")} late task${rows.length === 1 ? "" : "s"}, ${esc(short(F.from))} – ${esc(short(F.to))}. Newest day first, latest arrival first within a day.</div>
+      <div class="scrollx"><table class="dense report"><thead><tr><th>Date</th><th>Order ID</th><th>Customer</th><th>Team</th><th>Vertical</th><th class="num">Expected</th><th class="num">Arrived</th><th class="num">Late by</th><th>Outcome</th><th>First order</th><th>Tookan task</th><th>Check</th></tr></thead>
+      <tbody>${shown.map((r) => `<tr>
+        <td style="white-space:nowrap">${esc(short(r.day))}</td>
+        <td>${r.order_id ? `<a href="#/status?order=${encodeURIComponent(r.order_id)}" target="_blank" rel="noopener"><b>${esc(r.order_id)}</b></a>` : "–"}</td>
+        <td style="min-width:160px">${esc(r.customer_name || "–")}${r.client_address ? `<div class="muted" style="font-size:11px">${esc(r.client_address)}</div>` : ""}</td>
+        <td style="white-space:nowrap">${esc(teamText(r))}</td>
+        <td>${esc(r.vertical)}</td>
+        <td class="num">${esc(hhmm(r.slot))}</td>
+        <td class="num" style="white-space:nowrap">${esc(hhmm(r.arrived))}${daysAfter(r) > 0 ? ` <span class="muted">+${daysAfter(r)}d</span>` : ""}</td>
+        <td class="num" style="white-space:nowrap${r.minutes_late > 60 ? ";color:#b42318" : ""}"><b>${esc(lateText(r.minutes_late))}</b></td>
+        <td>${esc(r.outcome || "–")}</td>
+        <td>${r.first_order ? "Yes" : ""}</td>
+        <td>${esc(r.job_id)}</td>
+        <td style="font-size:11px;color:#9a5b00;min-width:140px">${esc(checkText(r))}</td></tr>`).join("") || `<tr><td colspan="12" class="muted">No late arrivals match.</td></tr>`}</tbody></table></div>
+      ${rows.length > shown.length ? `<div style="margin-top:8px"><button class="btn sm" data-more>Show ${Math.min(PAGE, rows.length - shown.length)} more (${shown.length} of ${rows.length} shown)</button></div>` : ""}`;
+    const more = body.querySelector("[data-more]");
+    if (more) more.addEventListener("click", () => { X.show += PAGE; draw(); });
+  };
+  // Only the list is redrawn, so the search box keeps its focus while typing.
+  const redraw = () => { X.show = PAGE; draw(); };
+  const seg = (sel, set) => card.querySelectorAll(`${sel} button`).forEach((b) => b.addEventListener("click", () => {
+    set(b.dataset.k);
+    card.querySelectorAll(`${sel} button`).forEach((o) => o.classList.toggle("on", o === b));
+    redraw();
+  }));
+  seg("[data-over]", (k) => { X.over = Number(k); });
+  seg("[data-first]", (k) => { X.first = !!k; });
+  card.querySelector("[data-team]").addEventListener("change", (e) => { X.team = e.target.value; redraw(); });
+  card.querySelector("[data-q]").addEventListener("input", (e) => { X.q = e.target.value; redraw(); });
+  card.querySelector("[data-xl]").addEventListener("click", () => {
+    const rows = lateRows().map((r) => ({ "Date": r.day, "Order ID": r.order_id || "", "Customer": r.customer_name || "", "Address": r.client_address || "",
+      "Team": r.team || r.fleet_id || "", "City": r.city, "Vertical": r.vertical, "Expected": hhmm(r.slot), "Arrived": hhmm(r.arrived),
+      "Arrived days later": daysAfter(r) || "", "Minutes late": r.minutes_late, "Outcome": r.outcome || "", "First order of the day": r.first_order ? "Yes" : "No",
+      "Tookan task": r.job_id, "Check": checkText(r) }));
+    downloadXlsx(`late_arrivals_over_${X.over}min_${F.from}_to_${F.to}.xlsx`, [{ name: "Late arrivals", rows: rows.length ? rows : [{ note: "No late arrivals match" }] }])
+      .catch((e) => toast(e.message || String(e), "bad"));
+  });
+  draw();
+  return card;
 }

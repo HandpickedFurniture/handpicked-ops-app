@@ -1089,7 +1089,7 @@ through `fn_review_set` / `fn_review_add` / `fn_review_alias_set`, which refuse 
 `#/punctuality`, a Home tile (⏱️). How early or late each installation team arrives against the time the job
 was scheduled for, as **Punctuality30** (arrived no later than 30 min after the scheduled time) and
 **Punctuality60** (60 min), each for **all orders** and for each team's **first order of the day**, overall and
-by vertical (Kurtains / Floorz), city and team: two line charts (30 and 60) and a table by date (Day or Week).
+by vertical (Kurtains / Floorz), city and team: a table by date (Day or Week), a summary, and the late arrivals task by task.
 Source is three tabs of one Google Sheet (`1Abnk3vT…`, "anyone with the link") that are a Tookan export, one row
 per task. SQL: `supabase/sql/20261118_punctuality.sql` (applied).
 
@@ -1099,7 +1099,14 @@ per task. SQL: `supabase/sql/20261118_punctuality.sql` (applied).
 | Tabs to read = rows, not code: a new tab (say Floorz Abu Dhabi) is an `insert into punctuality_source` | `punctuality_source` |
 | One row per task; `punctuality_sync_run` logs each run and the screen shows the last read time and any error | `punctuality_job`, `punctuality_sync_run` |
 | **The rules, in one place** | `v_punctuality` (`counted`, `p30`, `p60`, `first_order`) |
-| Screen: stat tiles, Overall / By vertical / By city / By team, summary table (sortable, + Excel of everything), table by date | `js/mod-punctuality.js` |
+| Screen: stat tiles, Overall / By vertical / By city / By team, summary table (sortable, + Excel of everything), table by date, exceptions list | `js/mod-punctuality.js` |
+
+**Charts removed, exceptions added (5 Dec 2026, user).** The two line charts and the team buttons that picked their lines are gone.
+At the bottom, *Exceptions: late arrivals by task* lists every counted job over 30 (or 60) min late: date, order ID (opens Installation),
+customer and address, team, vertical, expected time, arrival time (+Nd when marked a later day), late by, outcome, first order, Tookan task,
+and a check note (booked before 07:00 = probably a PM slot read as AM, so the delay is 12 h too high). It follows the filters at the top, adds its own first-order / team / search,
+and has its own Excel. View `v_punctuality_late` (`supabase/sql/20261205_punctuality_late.sql`, applied). Some late jobs have no customer
+because the order is not in `order_lines_final`.
 
 **What counts.** A job is counted when the team reached site: outcome Successful, Failed or Arrived, with a
 `minutes_late`. Not counted: Declined, Assigned, Accepted, Started (no arrival time yet) and **Cancelled** — it
@@ -1113,7 +1120,7 @@ difference of full date-times, so a task marked arrived days later is correctly 
 *Successful*, *Failed*, *Arrived*. Nothing ticked = all; a first click narrows to that one, further clicks add or remove, and
 ticking every option (or un-ticking the last) returns to all. Only the three COUNTED outcomes are offered — Declined, Assigned,
 Accepted, Started and Cancelled have no real arrival time, so `v_punctuality` leaves them out whatever is ticked. The filter narrows
-the counted jobs only (tiles, charts, both tables, Excel; the Excel summary carries an "Outcomes counted" column); the "left out"
+the counted jobs only (tiles, both tables, the exceptions list, Excel; the Excel summary carries an "Outcomes counted" column); the "left out"
 note still counts what the view excluded. It is browser-side (`F.outcomes`, `outcomeOk`), not a database change.
 
 **First order = the sheet's `first_visit = 'yes'`**, which is the team's earliest job of the day (jobs booked at the same
@@ -1126,11 +1133,7 @@ and Abu Dhabi T1 are different `fleet_id`s, so different teams; the screen write
 
 **Design notes.** A team does only 1-4 jobs a day, so a daily team line can jump 0% ↔ 100%. **By team still opens by Day** like every
 other view (USER 20 Nov 2026: "I need it by date"; it briefly opened by Week on its own, 18-19 Nov) and says so in a one-line hint; Week is one
-click and is kept across views. Days under 3 jobs are hollow dots, and lines break where a group had no jobs. Charts are drawn at
-their display width so the labels stay 11px on a phone (the fixed-720 drawing the Reviews chart uses shrank them to ~6px).
-Colours are the dataviz reference palette in fixed order and follow the entity (Kurtains / Dubai blue, Floorz / Abu Dhabi
-orange; a team keeps its slot while selected; at most 8 teams on a chart). A chart's pointer maths must select
-`svg.chart`, not the first `svg` — the legend's line keys are SVGs too. Figures are verified to 0.1 pt against an independent
+click and is kept across views. Figures are verified to 0.1 pt against an independent
 calculation from the raw CSVs; display rounding of an exact .5 differs from Python's (10/16 shows 63%, not 62%).
 
 ## Fabric calculation (19 Nov 2026)
