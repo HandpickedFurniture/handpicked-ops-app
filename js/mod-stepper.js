@@ -14,13 +14,14 @@
  * and versions can be saved and restored. localStorage keeps a copy so the screen opens at once and
  * works offline. Stage 3 only previews - window.STEPPER_HOOKS is where real senders plug in.
  */
-import { rpc, api, isSignedIn, currentActor } from "./api.js";
-import { STORAGE_PREFIX } from "./config.js";
+import { rpc, api, isSignedIn, currentActor, authedFetch } from "./api.js";
+import { STORAGE_PREFIX, SB_URL } from "./config.js";
 import { el, loading, toast, downloadXlsx } from "./ui.js";
 import { buildDay, CITY_CENTRE } from "./stepper-facts.js";
 import * as live from "./mod-stepper-live.js";   // Stage 4: the live day
 import * as sync from "./stepper-sync.js";       // the plan is shared between people (10 Nov 2026)
 import { isrBoard, fabricState } from "./mod-isr.js";   // ISR list in Stage 4, Production's answer on Stage 2 cards (13 Nov 2026)
+import * as tookan from "./stepper-tookan.js";          // Stage 3 Tookan runs in the cloud (7 Dec 2026)
 
 let R = null, BASE = null, ROSTER = null;                    // sched_settings stepper_rules / stepper_roster
 const DAYS = {};                                              // date -> {facts, held, inst, date_label, synced_at}
@@ -29,7 +30,7 @@ const HANDLERS = [];
 const on = (type, fn) => HANDLERS.push([type, fn]);
 let F = {}, T = {}, KM = {}, DAY = null, IDS = [];
 const UIKEY = STORAGE_PREFIX + "stepper-ui";
-let UI = {date: null, city: "Dubai", split: 42, sort: "time", voice: true, rate: 1};
+let UI = {date: null, city: "Dubai", split: 42, sort: "time", voice: true, rate: 1, source: "3d"};
 try { Object.assign(UI, JSON.parse(localStorage.getItem(UIKEY) || "{}")); } catch(e){}
 const saveUI = () => { try{ localStorage.setItem(UIKEY, JSON.stringify(UI)); }catch(e){} };
 const scopeKey = () => UI.date + "|" + UI.city;
@@ -45,6 +46,31 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const teamColor = n => PALETTE[(Number(n) - 1 + PALETTE.length * 10) % PALETTE.length];
 const slotsNow = () => [...new Set(IDS.map(i => F[i].sheet_slot))].sort();
 // F[i].sheet_slot is the 3D sheet's time; F[i].slot is the (editable) working time
+/* ---------------- schedule source (user, 7 Dec 2026) ----------------
+ * Where the day's orders, times and (optionally) teams come from. The PLAN owns its source (state.source,
+ * shared with everybody on that day + city); UI.source is only what a NEW plan starts with. A plan saved
+ * before this existed has no source and is a 3D-sheet plan. In every mode the plan stays fully editable.
+ *   korners_teams  Korners OMS: orders, times AND its team assignments (the plan starts pre-filled)
+ *   korners        Korners OMS: orders and times; the stepper assigns teams as it always has
+ *   3d             the 3D sheet, exactly as before */
+const SOURCES = [
+  {id: "korners_teams", label: "Korners: teams + times", tip: "Orders, times and team assignments as Korners has them. You can still change everything."},
+  {id: "korners", label: "Korners: orders + times", tip: "Orders and times from Korners; you assign the teams step by step, as before."},
+  {id: "3d", label: "3D sheet", tip: "Orders and times from the 3D sheet, as before."},
+];
+const isK = src => src === "korners" || src === "korners_teams";
+const srcOf = () => (state && state.source) || "3d";
+const SRCN = (src) => isK(src || srcOf()) ? "Korners OMS" : "3D sheet";
+const SRCS = (src) => isK(src || srcOf()) ? "K" : "3D";
+const dk = (date, src) => date + "|" + (isK(src) ? "k" : "3d");     // both Korners modes read the same day
+// the source a day + city will open with: its saved plan's, else this person's choice for new plans
+function planSrc(){ const s = load(); return s ? (s.source || "3d") : (UI.source || "3d"); }
+// Korners' own team name for team number n in this city ('Dubai - Team 1'), else 'Team n'
+function kName(n){ const t = ((DAY && DAY.kteams) || []).find(x => x.city === UI.city && x.team_no === Number(n)); return t ? t.label : "Team " + n; }
+function kSupplier(n){ const t = ((DAY && DAY.kteams) || []).find(x => x.city === UI.city && x.team_no === Number(n)); return t ? (t.supplier || "") : ""; }
+// the Korners team an order is on, as a chip (Korners modes only)
+function kchip(id){ const k = F[id] && F[id].korners; if (!k || !isK(srcOf())) return "";
+  return k.team ? ` <span class="chip" title="Korners ${esc(k.task)} · ${esc(k.ref)} · ${esc(k.status)}">K: ${esc(k.team)}</span>` : ` <span class="chip warn" title="Korners ${esc(k.task)} · ${esc(k.status)}">K: no team</span>`; }
 function buildF(){
   LEG.clear();                                    // locations may have changed (pins, refreshed sheet)
   F = clone(DAY.facts);
@@ -72,12 +98,13 @@ function buildF(){
 }
 let hadLocal = false;
 function enterScope(){
-  DAY = DAYS[UI.date]; T = {}; KM = {};
   const saved = load(); hadLocal = !!saved;
-  state = saved || {added: [], extra: {}, removed: []};
+  const src = saved ? (saved.source || "3d") : (UI.source || "3d");
+  DAY = DAYS[dk(UI.date, src)] || DAYS[dk(UI.date, "3d")]; T = {}; KM = {};
+  state = saved || {added: [], extra: {}, removed: [], source: src};
   state.added = state.added || []; state.extra = state.extra || {}; state.removed = state.removed || [];
   buildF();
-  if (!saved) { state = fresh(); buildF(); }
+  if (!saved) { state = fresh(undefined, src); buildF(); }
   else if (!(state.teams || []).length){ state.teams = [{team: 1, name: "Team 1", members: []}]; state.assign[1] = state.assign[1] || []; }   // plan saved by the crashing build
   applyTimes(); fitKey = ""; hiddenTeams.clear(); hot = null; DIFF = null; picking = null;
   sync.open();
@@ -91,6 +118,13 @@ function normalise(){
   state.teams.forEach(t => { state.assign[t.team] = state.assign[t.team] || []; });
 }
 function adopt(remote, by){
+  const rsrc = (remote && remote.source) || "3d", scope = scopeKey();
+  if (!DAYS[dk(UI.date, rsrc)]){
+    loadDay(UI.date, rsrc).then(() => { if (scope === scopeKey()) adopt(remote, by); })
+      .catch(e => toast(((e && e.message) || "Could not load the day") + " (" + SRCN(rsrc) + ")", "bad"));
+    return;
+  }
+  DAY = DAYS[dk(UI.date, rsrc)];
   const keep = {};
   sync.LOCAL_KEYS.forEach(k => { if (state && k in state) keep[k] = state[k]; });
   state = Object.assign({stage: 1, history: []}, clone(remote), keep);
@@ -105,9 +139,12 @@ sync.init({
 });
 function restart(wave, keepOrders){
   haltPlay();
-  const keep = keepOrders ? {added: state.added, extra: state.extra, removed: state.removed} : {added: [], extra: {}, removed: []};
+  const src = srcOf();
+  const keep = keepOrders ? {added: state.added, extra: state.extra, removed: state.removed, source: src} : {added: [], extra: {}, removed: [], source: src};
   state = keep; buildF();                        // the order list first, so the first wave is taken from it
-  state = Object.assign(fresh(wave), keep); buildF(); applyTimes();
+  const nw = fresh(wave, src);
+  if (keepOrders) nw.added = [...new Set([...(keep.added || []), ...(nw.added || [])])];
+  state = Object.assign(nw, keepOrders ? {extra: keep.extra, removed: keep.removed} : {}); buildF(); applyTimes();
   hiddenTeams.clear(); hot = null; caption = ""; fitKey = ""; resetArmed = false; save("Started the plan again (cleared every assignment)"); paint();
 }
 // a two-press confirm on the button itself: the browser's confirm() box is blocked silently in some
@@ -132,14 +169,36 @@ function applyTimes(){
 
 /* ---------------- state ---------------- */
 // assign: team number -> order ids in visit order. history: [{id, team}] so Undo works one step at a time.
-function fresh(wave){
+function fresh(wave, src){
+  src = src || srcOf();
+  if (src === "korners_teams") return freshKorners(wave);
   const slots = slotsNow(); wave = wave || (slots.includes("10:00") ? "10:00" : slots[0]);
   const first = IDS.filter(i => F[i].sheet_slot === wave)
     .sort((a, b) => (F[a].city === "Dubai" ? 0 : 1) - (F[b].city === "Dubai" ? 0 : 1) || a.localeCompare(b));
-  const s = {stage: 1, wave, waveIds: first, times: {}, added: [], extra: {}, removed: [], teams: [], assign: {}, history: [], cur: null, allowEarly: false, autoZoom: true, showAll: false, showRest: false};
-  first.forEach((id, i) => { s.teams.push({team: i + 1, name: "Team " + (i + 1), members: []}); s.assign[i + 1] = [id]; });
+  const s = {stage: 1, source: src, wave, waveIds: first, times: {}, added: [], extra: {}, removed: [], teams: [], assign: {}, history: [], cur: null, allowEarly: false, autoZoom: true, showAll: false, showRest: false};
+  // Korners modes name the teams as Korners does ('Dubai - Team 1'); the 3D sheet keeps 'Team N'
+  first.forEach((id, i) => { s.teams.push({team: i + 1, name: isK(src) ? kName(i + 1) : "Team " + (i + 1), supplier: isK(src) ? kSupplier(i + 1) : undefined, members: []}); s.assign[i + 1] = [id]; });
   // no order in the first wave (e.g. a day whose orders all start later): still open with one empty team,
   // otherwise candidates() is empty and the page crashes on best.team
+  if (!s.teams.length){ s.teams.push({team: 1, name: "Team 1", members: []}); s.assign[1] = []; }
+  return s;
+}
+/* Korners: teams + times. Every active Korners curtain team of this city, numbered and named as Korners has
+ * them, each with the visits Korners gave it in time order. A held ISR / revisit row that Korners put on a
+ * team with a time joins the plan too. Visits with no team or no time wait under Not on a team / held. */
+function freshKorners(wave){
+  const slots = slotsNow(); wave = wave || (slots.includes("10:00") ? "10:00" : slots[0] || "10:00");
+  const s = {stage: 1, source: "korners_teams", wave, waveIds: IDS.filter(i => F[i].sheet_slot === wave), times: {}, added: [], extra: {}, removed: [], teams: [], assign: {}, history: [], cur: null, allowEarly: false, autoZoom: true, showAll: false, showRest: false};
+  ((DAY && DAY.kteams) || []).filter(t => t.city === UI.city && t.team_no).sort((a, b) => a.team_no - b.team_no)
+    .forEach(t => { s.teams.push({team: t.team_no, name: t.label, supplier: t.supplier || "", members: []}); s.assign[t.team_no] = []; });
+  const put = (id, f) => { const n = f && f.korners && f.korners.team_no; if (!n || !f.slot) return false;
+    if (!s.assign[n]){ s.teams.push({team: n, name: f.korners.team || ("Team " + n), supplier: "", members: []}); s.assign[n] = []; }
+    s.assign[n].push(id); return true; };
+  IDS.forEach(i => put(i, F[i]));
+  Object.values(DAY.held).filter(h => h.city === UI.city && !IDS.includes(h.key)).forEach(h => { if (put(h.key, h)) s.added.push(h.key); });
+  const slotOf = id => (F[id] || DAY.held[id] || {}).slot || "99:99";
+  Object.keys(s.assign).forEach(n => s.assign[n].sort((a, b) => slotOf(a).localeCompare(slotOf(b))));
+  s.teams.sort((a, b) => a.team - b.team);
   if (!s.teams.length){ s.teams.push({team: 1, name: "Team 1", members: []}); s.assign[1] = []; }
   return s;
 }
@@ -332,6 +391,11 @@ function addTeam(){
   const n = Math.max(0, ...state.teams.map(t => t.team)) + 1;
   // named after the first "Team K" no other team is called (crews keep their WhatsApp numbers in the name)
   let k = 1; while (state.teams.some(t => new RegExp("^team\\s*" + k + "(?!\\d)", "i").test(t.name))) k++;
+  if (isK(srcOf())){                     // Korners modes: the next Korners team number not in the plan yet
+    k = 1; while (state.teams.some(t => t.team === k || t.name === kName(k))) k++;
+    const nm = kName(k), nn = state.teams.some(t => t.team === k) ? n : k;
+    state.teams.push({team: nn, name: nm, supplier: kSupplier(k), members: []}); state.assign[nn] = []; save(`Added ${nm}`); paint(); return;
+  }
   state.teams.push({team: n, name: "Team " + k, members: []}); state.assign[n] = []; save(`Added Team ${k}`); paint();
 }
 // its orders go back to "Not on a team"; the last team cannot go (Stage 1 needs one to suggest)
@@ -469,7 +533,7 @@ function renderStage1(){
       const note = st ? (st.late ? `<span class="chip bad">TIME CHANGE +${st.late}</span>` : st.minor ? `<span class="chip warn">starts ${hm(st.start)} (+${st.minor})</span>` : st.wait > 15 ? `<span class="chip">waits ${Math.round(st.wait)} min</span>` : "") + (st.over ? `<span class="chip bad">ends after limit</span>` : "") : "";
       return `<tr class="orow ${f.emaar ? (f.maybe ? "emaar maybe" : "emaar") : ""} ${f.kind === "ISR" ? "isr" : ""} ${oid === id ? "focused" : ""}" data-focus="${oid}" style="${tn ? `border-left:6px solid ${teamColor(tn)}` : "border-left:6px solid transparent"}">
         <td><b>${esc(oid)}</b> <button class="lnk" data-remove="${oid}" title="Remove from this list" aria-label="Remove ${oid}">✕</button>${f.hold ? ' <span class="chip warn">ISR / odd time</span>' : f.manual ? ' <span class="chip">added</span>' : ""}<div class="muted" style="font-size:12px">${esc(f.city)} · <label class="etog ${f.emaar ? "on" : ""}" title="${f.maybe ? "The address MIGHT be Emaar: tick or untick to decide" : f.emaar_auto ? "The address looks like Emaar" : "The address does not look like Emaar"}${state.emaarSet && oid in state.emaarSet ? " - you changed it" : ""}"><input type="checkbox" data-emaar="${oid}" ${f.emaar ? "checked" : ""}>Emaar${state.emaarSet && oid in state.emaarSet ? "*" : ""}</label> · <label class="etog ${f.kind === "ISR" ? "on" : ""}" title="Tag this order as an ISR (issue resolution): flat ${R.isr_flat_min} min, dotted border"><input type="checkbox" data-isr="${oid}" ${f.kind === "ISR" ? "checked" : ""}>ISR</label>${f.scaffolding ? " · scaffolding" : ""}${f.motor ? " · motor" : ""}</div></td>
-        <td>${esc(f.customer)}<div class="muted" style="font-size:12px">${esc(f.address)}</div><div>${locHtml(oid)}${f.gone3d ? ' <span class="chip bad" title="It was on the 3D sheet when it was planned">not on the 3D sheet now</span>' : ""}</div></td>
+        <td>${esc(f.customer)}<div class="muted" style="font-size:12px">${esc(f.address)}</div><div>${locHtml(oid)}${kchip(oid)}${f.gone3d ? ` <span class="chip bad" title="It was on the ${SRCN()} when it was planned">not on the ${SRCN()} now</span>` : ""}</div></td>
         <td><input type="time" step="300" value="${esc(f.slot)}" data-time="${oid}" aria-label="Start time of ${oid}">${st ? `<div class="muted" style="font-size:11px;white-space:nowrap">ETA <input type="time" step="300" class="tin" value="${hm(st.arrive)}" data-eta="${oid}" aria-label="ETA of ${oid}" title="Change when the team arrives and starts">${st.eta_set ? ` <button class="lnk" data-etareset="${oid}">reset</button>` : ""}</div>` : ""}${f.slot !== f.sheet_slot ? `<div class="muted" style="font-size:11.5px">sheet ${esc(f.sheet_slot)} <button class="lnk" data-treset="${oid}">reset</button></div>` : ""}</td>
         <td>${winViz(f)}</td>
         <td>${etaViz(oid, st, tn)}</td>
@@ -479,7 +543,7 @@ function renderStage1(){
   const gone = state.removed.map(i => DAY.facts[i] || DAY.held[i]).filter(f => f && f.city === UI.city);
   $("s1").innerHTML = head + captionHtml() + `<div id="stp-optbox">${optHtml()}</div>` + focus + nextHtml() + `<div class="panel" style="padding:0;margin-top:8px">${table}</div>
     ${gone.length ? `<div class="muted" style="font-size:12px;margin-top:6px">Removed from this list: ${gone.map(f => `<span class="chip">${esc(f.order_id)} ${esc(f.customer)} <button class="lnk" data-restore="${esc(f.order_id)}">restore</button></span>`).join(" ")}</div>` : ""}
-    <div class="muted" style="font-size:12px;margin-top:6px">Start times come from the 3D sheet${DAY.synced_at ? " (synced " + String(DAY.synced_at).slice(0, 16).replace("T", " ") + " UTC)" : ""}${edited ? `; ${edited} edited here` : ""}. Edit a time and the end time and team options update. The first-wave (${state.wave}) orders are never moved earlier.</div>`;
+    <div class="muted" style="font-size:12px;margin-top:6px">Start times come from the ${SRCN()}${DAY.synced_at ? " (synced " + String(DAY.synced_at).slice(0, 16).replace("T", " ") + " UTC)" : ""}${edited ? `; ${edited} edited here` : ""}. Edit a time and the end time and team options update. The first-wave (${state.wave}) orders are never moved earlier.</div>`;
   const tw = $("tw"); if (tw) tw.scrollTop = keep;
 }
 
@@ -520,7 +584,7 @@ function renderStage2(){
   const gone2 = state.removed.map(i => DAY.facts[i] || DAY.held[i]).filter(f => f && f.city === UI.city);
   $("tray").classList.toggle("waiting", q.length > 0);
   $("tray").innerHTML = `<div class="trh"><h2>Not on a team${q.length ? ` (${q.length})` : ""}</h2>
-      <span class="trb"><button class="btn small" id="stp-b-addteam" title="A new, empty team on the end; drag orders onto it">+ Team</button><button class="btn small" id="stp-b-addorder" title="Add an ISR / odd-time order or a new one; it lands here, then drag it onto a team">+ Add order</button>${sortSel()}</span></div>
+      <span class="trb"><button class="btn small" id="stp-b-addteam" title="A new, empty team on the end; drag orders onto it">+ Team</button><button class="btn small" id="stp-b-addorder" title="Add an ISR / odd-time order or a new one; it lands here, then drag it onto a team">+ Add order</button></span></div>
     ${gone2.length ? `<div class="muted" style="font-size:11.5px">Removed: ${gone2.map(f => `<span class="chip">${esc(f.order_id)} ${esc(f.customer)} <button class="lnk" data-restore="${esc(f.order_id)}">restore</button></span>`).join(" ")}</div>` : ""}
     <div class="trr">` + (q.length
     ? `<div class="tray">${q.map(i => `<span class="qcard ${F[i].emaar ? (F[i].maybe ? "emaar maybe" : "emaar") : ""} ${F[i].kind === "ISR" ? "isr" : ""}" draggable="true" data-id="${i}" title="Drag onto a team">${esc(F[i].slot)} · <b>${i}</b> ${esc(F[i].customer)} <span class="muted">· ${F[i].windows} win</span> <label class="etog ${F[i].emaar ? "on" : ""}" draggable="false"><input type="checkbox" data-emaar="${i}" draggable="false" ${F[i].emaar ? "checked" : ""}>E</label>${F[i].loc_unknown ? ` <button class="lnk pickpin" data-pickpin="${esc(i)}" draggable="false" title="Unknown location: pick it on the map">📍?</button>` : ""}</span>`).join("")}<span class="muted" style="font-size:11px">drag onto a team</span></div>`
@@ -530,7 +594,7 @@ function renderStage2(){
   $("crews").innerHTML = ROSTER.teams.filter(c => c.members.length).map(c => `<option value="${esc(crewLabel(c))}">`).join("") +
     people().map(p => `<option value="${esc(p.name)}">`).join("");
 
-  const teamsHtml = sortedTeams(res).map(t => {
+  const teamsHtml = sortedTeams().map(t => {
     const r = res[t.team], seq = state.assign[t.team] || [], tc = teamColor(t.team);
     const rules = crewRules(t, seq);
     let body = seq.length ? "" : `<div class="empty">No orders. Drag one here.</div>`;
@@ -538,17 +602,17 @@ function renderStage2(){
       const f = F[s.id];
       body += `<p class="drv">${i === 0 ? `leave ${hm(r.depart)} · ` : ""}🚐 ${s.travel} min · ${s.km} km${legNote(s)}</p>
       <div class="stop ${f.emaar ? (f.maybe ? "emaar maybe" : "emaar") : ""} ${f.kind === "ISR" ? "isr" : ""}" draggable="true" data-id="${s.id}" data-team="${t.team}" style="--tc:${tc}">
-        <div class="l1"><span class="sheett" title="Time on the 3D sheet"><span>3D</span><b>${esc(f.sheet_slot)}</b></span>${f.slot !== f.sheet_slot ? `<em class="youset" title="You changed the time">→ ${esc(f.slot)}</em>` : ""}<span class="who" title="${esc(s.id + " " + f.customer)}"><span class="oid">${s.id}</span> ${esc(f.customer)}</span><button class="lnk rmx" data-remove="${s.id}" title="Remove from this day's plan (you can restore it above)" aria-label="Remove ${s.id}">✕</button></div>
+        <div class="l1"><span class="sheett" title="Time on the ${SRCN()}"><span>${SRCS()}</span><b>${esc(f.sheet_slot)}</b></span>${f.slot !== f.sheet_slot ? `<em class="youset" title="You changed the time">→ ${esc(f.slot)}</em>` : ""}<span class="who" title="${esc(s.id + " " + f.customer)}"><span class="oid">${s.id}</span> ${esc(f.customer)}</span><button class="lnk rmx" data-remove="${s.id}" title="Remove from this day's plan (you can restore it above)" aria-label="Remove ${s.id}">✕</button></div>
         <div class="pt">Appt <input type="time" step="300" class="tin" value="${esc(f.slot)}" data-time="${s.id}" draggable="false" title="Change the appointment time" aria-label="Start time of ${s.id}"> · Planned <b>${hm(s.start)}–${hm(s.end)}</b> · ETA <input type="time" step="300" class="tin" value="${hm(s.arrive)}" data-eta="${s.id}" draggable="false" title="Change when the team arrives and starts" aria-label="ETA of ${s.id}">${s.eta_set ? ` <button class="lnk" data-etareset="${s.id}" draggable="false">reset</button>` : ""} <label class="isrtog"><input type="checkbox" data-isr="${s.id}" draggable="false" ${f.kind === "ISR" ? "checked" : ""}>ISR</label>${s.delay > 0 ? ` <span class="chip ${s.late ? "bad" : "warn"}">+${s.delay}</span>` : ""}${s.over ? ` <span class="chip bad">after limit</span>` : ""}</div>
         <div class="ad" title="${esc(f.address)}">${esc(f.address)}</div>
-        <div class="locl">${locHtml(s.id, true)}${f.gone3d ? ' <span class="chip bad">not on the 3D sheet now</span>' : ""}${f.isr_id ? ` ${isrChip(f.isr_id)}` : ""}</div>
+        <div class="locl">${locHtml(s.id, true)}${kchip(s.id)}${f.gone3d ? ` <span class="chip bad">not on the ${SRCN()} now</span>` : ""}${f.isr_id ? ` ${isrChip(f.isr_id)}` : ""}</div>
         <div class="jw2"><label class="etog ${f.emaar ? "on" : ""}" draggable="false" title="${f.maybe ? "The address MIGHT be Emaar: tick or untick to decide" : "Tick if this is an Emaar property (the card turns yellow; remembered for the address)"}"><input type="checkbox" data-emaar="${s.id}" draggable="false" ${f.emaar ? "checked" : ""}>${f.maybe ? "Emaar?" : "Emaar"}</label> · ${workLineHtml(s.id)}</div>
         ${specialsHtml(s.id)}
         <input class="onote2" data-onote="${s.id}" data-team="${t.team}" draggable="false" value="${esc(notes().order[s.id] || "")}" placeholder="Note (goes on WhatsApp)" aria-label="Note for ${s.id}"></div>`;
     });
     const armed = delArmed === t.team;
     return `<article class="team" data-team="${t.team}" style="--tc:${tc}">
-      <div class="th"><input class="nm" list="stp-crews" value="${esc(t.name)}" data-tname="${t.team}" aria-label="Name of team ${t.team}" placeholder="Type a name, or pick a crew">${state.teams.length > 1 ? `<button class="lnk tdel ${armed ? "armed" : ""}" data-delteam="${t.team}" title="Delete this team${seq.length ? "; its orders go back to Not on a team" : ""}" aria-label="Delete ${esc(t.name)}">${armed ? `Delete? ${seq.length} order${seq.length > 1 ? "s" : ""} go back` : "✕"}</button>` : ""}</div>
+      <div class="th"><input class="nm" list="stp-crews" value="${esc(t.name)}" data-tname="${t.team}" aria-label="Name of team ${t.team}" placeholder="Type a name, or pick a crew">${t.supplier ? `<span class="muted tsup" style="font-size:11.5px">${esc(t.supplier)}</span>` : ""}${state.teams.length > 1 ? `<button class="lnk tdel ${armed ? "armed" : ""}" data-delteam="${t.team}" title="Delete this team${seq.length ? "; its orders go back to Not on a team" : ""}" aria-label="Delete ${esc(t.name)}">${armed ? `Delete? ${seq.length} order${seq.length > 1 ? "s" : ""} go back` : "✕"}</button>` : ""}</div>
       <input class="mem" list="stp-crews" value="${esc((t.members || []).join(" & "))}" data-tmem="${t.team}" aria-label="Members of team ${t.team}" placeholder="Members, e.g. Ikbal & Kaleem">
       <textarea class="scratch" data-tscratch="${t.team}" rows="2" draggable="false" placeholder="Internal scratch notes (only here - never sent to the team)" aria-label="Internal scratch notes for team ${t.team}">${esc((notes().scratch || {})[t.team] || "")}</textarea>
       <div class="metrics"><span><b>${r.orders}</b> jobs</span><span><b class="nwin">${r.windows}</b> win</span><span><b>${(r.work / 60).toFixed(1)}</b> h</span>${r.orders ? `<span><b>${hm(r.depart)}</b>–<b>${hm(r.home)}</b></span>` : ""}</div>
@@ -599,9 +663,9 @@ function renderIsrTray(){
   const cnt = k => mine.filter(r => k === "return" ? r.return_supplier : r.readiness === k).length;
   const on3d = r => {
     const h = Object.values(DAY.held).find(x => x.order_id === r.order_id && x.city === UI.city);
-    if (h) return `<span class="chip good" title="${esc(h.note || "")}">on the 3D sheet ${esc(h.slot || "")} (${esc(h.kind || "held")})</span>`;
-    if (DAY.facts[r.order_id]) return `<span class="chip good">installation on the 3D sheet ${esc(DAY.facts[r.order_id].slot || "")}</span>`;
-    return `<span class="chip warn">not on the 3D sheet for this day</span>`;
+    if (h) return `<span class="chip good" title="${esc(h.note || "")}">on the ${SRCN()} ${esc(h.slot || "")} (${esc(h.kind || "held")})</span>`;
+    if (DAY.facts[r.order_id]) return `<span class="chip good">installation on the ${SRCN()} ${esc(DAY.facts[r.order_id].slot || "")}</span>`;
+    return `<span class="chip warn">not on the ${SRCN()} for this day</span>`;
   };
   const RD = {waiting: ["waiting", "warn"], received: ["received back", ""], ready: ["ready", "good"]};
   box.innerHTML = `<div class="trh"><h2>ISR cards (${show.length}${show.length !== mine.length ? " of " + mine.length : ""})</h2>
@@ -683,15 +747,17 @@ function sortedIds(teamOfId, stopOf){
     return byTime(a, b);
   });
 }
-// The column order is worked out when Stage 2 opens or the Sort box changes, then kept: naming a team or
-// moving an order must not make the columns jump (user, 25 Oct 2026). New teams go on the end.
-function sortedTeams(res){
-  const sort = UI.sort || "time", nums = state.teams.map(t => t.team);
-  if (!state.colOrder || state.colSort !== sort){
-    const t = state.teams.slice(), first = x => res[x.team].stops.length ? res[x.team].stops[0].start : 1e9;
-    if (sort === "team") t.sort((a, b) => natural(a.name, b.name));
-    else t.sort((a, b) => first(a) - first(b) || natural(a.name, b.name));
-    state.colOrder = t.map(x => x.team); state.colSort = sort; save();
+// Stage 2 columns go Team 1, Team 2, Team 3 ... (user, 7 Dec 2026; was: earliest first job first, or by
+// name, from the Sort box). The number is the one in the team's name ("Team 3", "Dubai - Team 3",
+// "Team 3 Ikbal & Kaleem"), else the team's own number. Worked out when Stage 2 opens and when a team is
+// added or deleted, then kept: renaming a team or moving an order must not make the columns jump
+// (user, 25 Oct 2026).
+const teamNo = t => { const m = String(t.name || "").match(/team\s*(\d+)/i); return m ? Number(m[1]) : Number(t.team); };
+function sortedTeams(){
+  const nums = state.teams.map(t => t.team), key = "teamno:" + nums.slice().sort((a, b) => a - b).join(",");
+  if (!state.colOrder || state.colSort !== key){
+    const t = state.teams.slice().sort((a, b) => teamNo(a) - teamNo(b) || a.team - b.team || natural(a.name, b.name));
+    state.colOrder = t.map(x => x.team); state.colSort = key; save();
   }
   return state.colOrder.filter(n => nums.includes(n)).concat(nums.filter(n => !state.colOrder.includes(n))).map(teamOf);
 }
@@ -1031,7 +1097,7 @@ const playCtl = () => `<span class="playctl">
 // Messages and Tookan use the APPOINTMENT time: the 3D sheet's, or the one the user typed in Stage 1.
 // A typed time is listed at the end of this stage so the customer and the sheet can be told.
 const ACTIONS = [
-  {id: "tookan",   title: "Assign orders on Tookan", about: "One task per order, assigned to the team's agent, at the appointment time."},
+  {id: "tookan",   title: "Assign orders on Tookan", about: "Reads the day's Tookan tasks in the cloud and lists, per order, the move to the team's agent (Handpicked T<N>) or the missing task to create. Nothing changes until you press Apply."},
   {id: "groups",   title: "Create WhatsApp groups", about: "A group per team named like \"Team 3 Ikbal & Kaleem\"; skipped when the group already exists."},
   {id: "messages", title: "Send the schedule to WhatsApp", about: "Header, your note, one line per job with its installation alert and your job note."},
   {id: "checklist",title: "Send the checklist", about: "The checklist bucket PDFs for each team's jobs, posted after the schedule."},
@@ -1116,33 +1182,35 @@ function renderStage3(){
     <div class="panel s3bar">
       <b>${P.teams.length} teams · ${jobs} jobs</b>
       ${q.length ? `<span class="chip bad" title="${esc(q.join(", "))}">${q.length} not on a team — left out</span>` : ""}
-      ${edited.length ? `<span class="chip bad">${edited.length} time${edited.length > 1 ? "s" : ""} changed from the 3D sheet ↓</span>` : ""}
+      ${edited.length ? `<span class="chip bad">${edited.length} time${edited.length > 1 ? "s" : ""} changed from the ${SRCN()} ↓</span>` : ""}
       <span class="acts">${ACTIONS.map(a => { const off = a.needs === "emaar" && !emaarN;
         return `<label class="act ${off ? "off" : ""}" title="${esc(a.title + ": " + a.about)}"><input type="checkbox" data-act="${a.id}" ${off ? "disabled" : ""} ${picked.has(a.id) ? "checked" : ""}> ${esc(ACT_SHORT[a.id] || a.title)}${a.needs === "emaar" ? ` (${emaarN})` : ""}</label>`; }).join("")}</span>
       <button class="btn small primary" id="stp-b-run" ${picked.size ? "" : "disabled"}>Run ${picked.size || ""}</button>
       <button class="btn small" id="stp-b-dl" title="Download plan (JSON)">⬇ JSON</button>
       <button class="btn small" id="stp-b-pdf" title="One A4 page: every team's jobs, times, addresses and scope">📄 One-page PDF</button>
       <button class="btn small primary" id="stp-b-publish" title="Save this plan as the final schedule and open Stage 4 (live tracking)">📌 Publish → Stage 4</button>
-      <span class="muted" style="font-size:11.5px">Senders below only preview; Publish saves the schedule for live tracking.</span>
+      <span class="muted" style="font-size:11.5px">Tookan runs for real (after your Apply); the other senders only preview. Publish saves the schedule for live tracking.</span>
     </div>
     <div class="s3teams">${P.teams.map(t => `<div class="tcard" style="--tc:${teamColor(t.team)}">
       <div class="th"><b>${esc(t.name)}</b>${t.members.length && !t.members.every(m => t.name.includes(m)) ? ` <span class="muted">${esc(t.members.join(" & "))}</span>` : t.members.length ? "" : ` <span class="muted">crew not named</span>`}
         <span class="lv">leave ${t.leave} · ${t.orders.length} job${t.orders.length === 1 ? "" : "s"} · <span class="nwin">${t.orders.reduce((a, o) => a + ((F[o.order_id] || {}).windows || 0), 0)} win</span> · ${(t.orders.reduce((a, o) => a + ((F[o.order_id] || {}).minutes || 0), 0) / 60).toFixed(1)} h</span></div>
       <input class="tnote" data-tnote="${t.team}" value="${esc(t.note)}" placeholder="Note for the team (goes on WhatsApp)">
       <ul class="tjobs">${t.orders.map(o => `<li class="${o.emaar ? ((F[o.order_id] || {}).maybe ? "emaar maybe" : "emaar") : ""} ${(F[o.order_id] || {}).kind === "ISR" ? "isr" : ""}">
-        <span class="tt ${o.time_edited ? "ed" : ""}" title="${o.time_edited ? "3D sheet " + o.sheet_time : "3D sheet time"}"><input type="time" step="300" class="tin" value="${esc(o.time)}" data-time="${o.order_id}" aria-label="Start time of ${o.order_id}"></span>
+        <span class="tt ${o.time_edited ? "ed" : ""}" title="${o.time_edited ? SRCN() + " " + o.sheet_time : SRCN() + " time"}"><input type="time" step="300" class="tin" value="${esc(o.time)}" data-time="${o.order_id}" aria-label="Start time of ${o.order_id}"></span>
         <span class="tj">${o.order_id} ${esc(o.customer)}</span>${o.emaar ? ((F[o.order_id] || {}).maybe ? `<span class="chip emaar maybe">E?</span>` : `<span class="chip emaar">E</span>`) : ""}${o.late_min ? `<span class="chip warn" title="expected to start ${o.late_min} min after the appointment">+${o.late_min}</span>` : ""}
         <div class="jd"><div class="ja">${esc(o.address)}</div><div class="jw">${workLineHtml(o.order_id)}</div></div>
         <input class="onote" data-onote="${o.order_id}" data-team="${t.team}" value="${esc(o.note)}" placeholder="Note (goes on WhatsApp)" aria-label="Note for ${o.order_id}"></li>`).join("")}</ul>
       <details><summary>WhatsApp preview</summary><pre class="wa" id="stp-wa-${t.team}">${esc(waText(t))}</pre></details>
     </div>`).join("")}</div>
     <div class="log" id="stp-log" ${picked.size ? "" : "hidden"} style="margin-top:8px">Tick what you want and press Run.</div>
+    <div class="panel" id="stp-tk" hidden style="margin-top:8px"></div>
     <div class="panel timealert ${edited.length ? "on" : ""}" style="margin-top:8px">
-      <b>${edited.length ? `⚠ ${edited.length} appointment time${edited.length > 1 ? "s were" : " was"} changed from the 3D sheet` : "✓ Every appointment time is the 3D sheet's"}</b>
+      <b>${edited.length ? `⚠ ${edited.length} appointment time${edited.length > 1 ? "s were" : " was"} changed from the ${SRCN()}` : "✓ Every appointment time is the " + SRCN() + "'s"}</b>
       ${edited.length ? `<div>${edited.map(({t, o}) => `<span class="chip">${o.order_id} ${esc(o.customer)} · ${esc(t.name)} · sheet ${o.sheet_time} → <b style="color:var(--bad)">${o.time}</b></span>`).join(" ")}</div>
-        <div class="muted" style="font-size:12px">The messages and Tookan use your time. Confirm it with the customer and update the 3D sheet.</div>` : ""}
+        <div class="muted" style="font-size:12px">The messages and Tookan use your time. Confirm it with the customer and update the ${SRCN()}.</div>` : ""}
       ${late.length ? `<div class="muted" style="font-size:12px;margin-top:4px">Expected to start after the appointment: ${late.map(({t, o}) => `${o.order_id} (${esc(t.name)}, +${o.late_min} min)`).join(", ")}.</div>` : ""}
     </div>`;
+  tookan.restore($("tk"), UI.date, UI.city);
 }
 function runPreview(){
   const P = payload(), L = [];
@@ -1151,6 +1219,7 @@ function runPreview(){
   for (const a of ACTIONS) if (picked.has(a.id)){
     L.push(`> ${a.title}`);
     if (a.id === "pdf") { L.push("  generating the one-page PDF…"); pdfOnePager(); L.push(""); continue; }
+    if (a.id === "tookan") { L.push("  reading the day's tasks on Tookan (cloud) - the list is in the Tookan box below."); tookan.open(P, $("tk")); L.push(""); continue; }
     if (hooks && hooks[a.id]) { L.push("  calling the app hook…"); hooks[a.id](P); continue; }
     if (a.id === "tookan") P.teams.forEach(t => L.push(`  [preview] ${t.orders.length} task(s) for ${t.name}: ${t.orders.map(o => o.order_id + "@" + o.time).join(", ")}`));
     if (a.id === "groups") P.teams.forEach(t => L.push(`  [preview] create group "${t.name}"`));
@@ -1161,7 +1230,7 @@ function runPreview(){
     L.push("");
   }
   const edited = P.teams.flatMap(t => t.orders.filter(o => o.time_edited));
-  if (edited.length) L.push(`⚠ ${edited.length} time(s) differ from the 3D sheet: ${edited.map(o => `${o.order_id} ${o.sheet_time}→${o.time}`).join(", ")}. See the box at the bottom.`);
+  if (edited.length) L.push(`⚠ ${edited.length} time(s) differ from the ${SRCN()}: ${edited.map(o => `${o.order_id} ${o.sheet_time}→${o.time}`).join(", ")}. See the box at the bottom.`);
   $("log").hidden = false; $("log").textContent = L.join("\n");
 }
 
@@ -1172,7 +1241,7 @@ function xlsxPlan(){
   const P = payload(), stops = [];
   P.teams.forEach(t => t.orders.forEach((o, i) => { const f = F[o.order_id] || {}; stops.push({
     "Team": t.name, "Crew": (t.members || []).join(" & "), "Leave": t.leave, "Stop": i + 1, "Order": o.order_id, "Type": kindOf(o.order_id) || "Installation",
-    "Customer": o.customer, "Phone": o.phone || "", "City": o.city, "Address": o.address, "Appointment": o.time, "3D sheet time": o.sheet_time,
+    "Customer": o.customer, "Phone": o.phone || "", "City": o.city, "Address": o.address, "Appointment": o.time, [SRCN() + " time"]: o.sheet_time,
     "ETA": o.eta, "Planned start": o.planned_start, "Planned end": o.planned_end, "Late (min)": o.late_min || 0, "Windows": f.windows || 0, "Scope": o.scope,
     "Emaar": o.emaar ? "Yes" : "", "Scaffolding (>4 m)": f.scaffolding ? "Yes" : "", "Tall ladder (>3.5 m)": f.tall_ladder ? "Yes" : "",
     "Installation alert": (o.installation_alert || []).join(" | "), "Note": o.note || "", "Team note": t.note || ""}); }));
@@ -1268,8 +1337,8 @@ function pdfOnePager(){
     .warn{color:#b91c1c;font-weight:700}.np{color:#b91c1c}.watch{margin-top:5px;font-size:.8em;color:#374151}
   </style></head><body>
     <h1>Installation schedule - ${esc(d.toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long", year: "numeric"}))} (${esc(UI.city)})</h1>
-    <div class="sub">${P.teams.length} teams, ${jobs} orders. 2L / 1L = windows with two / one layer. Times = 3D sheet booking; end = start + estimate. Emaar: ${emaar.length ? esc(emaar.join(", ")) : "none"}.</div>
-    <table id="g"><thead><tr><th>Team</th><th>Crew / leave</th><th>Order</th><th>Customer</th><th>Area</th><th>Time (3D sheet)</th><th>Scope</th><th>Notes</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="sub">${P.teams.length} teams, ${jobs} orders. 2L / 1L = windows with two / one layer. Times = ${SRCN()} booking; end = start + estimate. Emaar: ${emaar.length ? esc(emaar.join(", ")) : "none"}.</div>
+    <table id="g"><thead><tr><th>Team</th><th>Crew / leave</th><th>Order</th><th>Customer</th><th>Area</th><th>Time (${SRCN()})</th><th>Scope</th><th>Notes</th></tr></thead><tbody>${rows}</tbody></table>
     ${watch.length ? `<div class="watch">Watch: ${watch.map(([k, ids]) => esc(k + ": " + ids.join(", "))).join(" | ")}</div>` : ""}
     <script>
       var fs = 12, max = 190 * 3.7795; // 190 mm of usable height, in CSS px
@@ -1394,13 +1463,61 @@ function renderHeader(){
   const d = $("dateSel"); if (d && d.value !== UI.date) d.value = UI.date;
   const cnt = c => Object.values(DAY.facts).filter(f => f.city === c).length;
   $("citySeg").innerHTML = ["Dubai", "Abu Dhabi"].map(c => `<button class="${c === UI.city ? "on" : ""}" data-setcity="${c}">${c} <span class="n2">${cnt(c)}</span></button>`).join("");
+  const cur = srcOf();
+  $("srcSeg").innerHTML = SOURCES.map(x => {
+    const armed = srcArmed === x.id;
+    return `<button class="${x.id === cur ? "on" : ""}${armed ? " armed" : ""}" data-setsrc="${x.id}" title="${esc(x.tip)}">${armed ? "Click again: start this plan again from " + esc(x.label) : esc(x.label)}</button>`; }).join("") +
+    (isK(cur) ? `<button class="lnk" data-ksync="1" title="Read Korners again for this day">↻ Korners${DAY.k_err ? " ⚠" : ""}</button>` : "");
 }
-async function loadDay(date){
-  if (DAYS[date]) return DAYS[date];
-  loading(true, "Loading the 3D sheet for " + date + "…");
+/* Switching the source of a day that already has a plan starts that plan again from the new source (two
+ * presses, like Start again). The plan as it was is saved as a version first, so History can bring it back. */
+let srcArmed = null, srcTimer = null;
+async function switchSource(src){
+  if (!SOURCES.some(x => x.id === src)) return;
+  srcArmed = null; clearTimeout(srcTimer);
+  haltPlay(); caption = "";
+  await sync.flush();
+  const from = srcOf();
+  try { await rpc("fn_stepper_save_version", {p_day: UI.date, p_city: UI.city, p_label: `Before switching from ${SOURCES.find(x => x.id === from).label} to ${SOURCES.find(x => x.id === src).label}`}); } catch (e) { /* no saved plan yet: nothing to keep */ }
+  UI.source = src; saveUI();
+  try { await loadDay(UI.date, src); } catch (e) { toast((e && e.message) || "Could not load that day", "bad"); return; }
+  DAY = DAYS[dk(UI.date, src)]; T = {}; KM = {}; DIFF = null;
+  state = {added: [], extra: {}, removed: [], source: src}; buildF();
+  state = fresh(undefined, src); buildF(); applyTimes();
+  hiddenTeams.clear(); hot = null; fitKey = ""; resetArmed = false;
+  save(`Schedule source: ${SOURCES.find(x => x.id === src).label} (plan started again)`);
+  paint();
+}
+function clickSource(src){
+  if (src === srcOf()) return;
+  const busy = Object.values(state.assign || {}).some(a => a.length) || (state.history || []).length;
+  if (!busy || srcArmed === src){ switchSource(src); return; }
+  // user, 7 Dec 2026: the orange label alone was missed - say what the second click does, and wait longer
+  srcArmed = src; clearTimeout(srcTimer); srcTimer = setTimeout(() => { srcArmed = null; renderHeader(); }, 10000); renderHeader();
+  toast(`Click "${SOURCES.find(x => x.id === src).label}" again to switch. This day already has a plan: it will start again from that source (the current plan is kept in History).`);
+}
+/* Korners first asks korners-sync to read Korners for that date (it signs in with the server's secrets), then
+ * reads the stored copy. If the read fails the stored copy is still used, and the header says so. */
+async function kornersSync(date){
   try {
-    const raw = await rpc("fn_sched_day_raw", {p_date: date});
+    const r = await authedFetch(SB_URL + "/functions/v1/korners-sync", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({from: date, to: date})});
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? "" : (j.error || ("Korners refresh failed (" + r.status + ")"));
+  } catch (e) { return (e && e.message) || "Korners refresh failed"; }
+}
+async function loadDay(date, src){
+  src = src || "3d";
+  const key = dk(date, src);
+  if (DAYS[key]) return DAYS[key];
+  loading(true, "Loading the " + SRCN(src) + " for " + date + "…");
+  try {
+    const kErr = isK(src) ? await kornersSync(date) : "";
+    const raw = await rpc(isK(src) ? "fn_sched_day_raw_korners" : "fn_sched_day_raw", {p_date: date});
     const day = buildDay(raw || {}, R);
+    day.src = isK(src) ? "k" : "3d";
+    day.kteams = (raw && raw.teams) || [];
+    day.k_err = kErr;
+    if (kErr) toast("Korners could not be read just now: " + kErr + (day.synced_at ? " Showing the copy from " + String(day.synced_at).slice(0, 16).replace("T", " ") + " UTC." : ""), "bad");
     const ids = [...new Set(Object.values(day.facts).concat(Object.values(day.held)).map(f => f.order_id))];
     day.inst = {};
     if (ids.length){
@@ -1409,7 +1526,7 @@ async function loadDay(date){
       Object.values(day.held).forEach(h => { if (day.inst[h.order_id] && h.key !== h.order_id) day.inst[h.key] = day.inst[h.order_id]; });
     }
     day.date_label = new Date(date + "T00:00:00").toLocaleDateString("en-GB", {weekday: "short", day: "2-digit", month: "short", year: "numeric"});
-    DAYS[date] = day;
+    DAYS[key] = day;
     // tall-motor / tall-window-without-scaffolding orders get "Follow up accounts" in the PO module;
     // the 10-minute cron does it too, this just makes it immediate. A failure must never block planning.
     rpc("fn_auto_accounts_followups", {}).catch(() => {});
@@ -1421,7 +1538,7 @@ async function switchDate(date){
   haltPlay(); caption = "";
   await sync.flush();
   UI.date = date; saveUI();
-  try { await loadDay(date); } catch (e) { toast((e && e.message) || "Could not load that day", "bad"); return; }
+  try { await loadDay(date, planSrc()); } catch (e) { toast((e && e.message) || "Could not load that day", "bad"); return; }
   enterScope(); paint();
 }
 const addDays = (d, n) => { const x = new Date(d + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
@@ -1471,9 +1588,9 @@ function factSnap(f){ const g = clone(f); g.slot = f.sheet_slot || f.slot; ["kin
 async function checkSheet(){
   await sync.flush();
   const before = {}; IDS.forEach(i => { before[i] = clone(F[i]); });
-  delete DAYS[UI.date];
-  try { await loadDay(UI.date); } catch (e) { toast((e && e.message) || "Could not read the 3D sheet", "bad"); return; }
-  DAY = DAYS[UI.date];
+  delete DAYS[dk(UI.date, srcOf())];
+  try { await loadDay(UI.date, srcOf()); } catch (e) { toast((e && e.message) || ("Could not read the " + SRCN()), "bad"); return; }
+  DAY = DAYS[dk(UI.date, srcOf())];
   const sheetIds = new Set(Object.keys(DAY.facts).filter(i => DAY.facts[i].city === UI.city));
   const heldKeys = new Set(Object.keys(DAY.held));
   const D = {at: new Date(), time: [], gone: [], fresh: [], manual: []};
@@ -1494,7 +1611,7 @@ async function checkSheet(){
   DIFF = D; T = {}; KM = {};
   buildF(); applyTimes();
   const n = D.time.length + D.gone.length + D.fresh.length + D.manual.length;
-  save(n ? `Checked the 3D sheet: ${D.time.length} time difference(s), ${D.gone.length} not on the sheet any more, ${D.fresh.length} new on the sheet` : "Checked the 3D sheet: it agrees with the plan");
+  save(n ? `Checked the ${SRCN()}: ${D.time.length} time difference(s), ${D.gone.length} not on it any more, ${D.fresh.length} new on it` : `Checked the ${SRCN()}: it agrees with the plan`);
   paint();
 }
 const dfRow = (id, body, btns) => `<div class="dfr"><span><b>${esc(id)}</b> ${body}</span><span class="dfb">${btns}</span></div>`;
@@ -1507,18 +1624,18 @@ function renderDiff(){
   const gone = state.removed.map(i => DAY.facts[i] || DAY.held[i]).filter(f => f && f.city === UI.city);
   const n = D.time.length + D.gone.length + D.fresh.length + D.manual.length + held.length + gone.length;
   box.innerHTML = `<div class="panel diffp">
-    <div class="spread"><b>3D sheet check · ${D.at.toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"})}</b>
+    <div class="spread"><b>${SRCN()} check · ${D.at.toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"})}</b>
       <span><button class="lnk" data-refresh="1">↻ check again</button> <button class="lnk" data-diffclose="1" title="Hide">✕</button></span></div>
-    ${!n ? `<div class="good">✓ The plan and the 3D sheet agree: same orders, same times.</div>` : ""}
-    ${D.time.length ? `<h4>Time differs (${D.time.length}) <button class="btn small" data-dall="time">Use the 3D time for all</button></h4>
-      ${D.time.map(d => dfRow(d.id, `${cust(d.id)} · 3D sheet <b>${esc(d.sheet)}</b> · plan <b>${esc(d.plan)}</b>`,
-        `<button class="btn small primary" data-dsheet="${esc(d.id)}">Use 3D time ${esc(d.sheet)}</button><button class="btn small" data-dkeep="${esc(d.id)}">Keep plan time ${esc(d.plan)}</button>`)).join("")}` : ""}
-    ${D.gone.length ? `<h4>On the plan, not on the 3D sheet (${D.gone.length})</h4>
+    ${!n ? `<div class="good">✓ The plan and the ${SRCN()} agree: same orders, same times.</div>` : ""}
+    ${D.time.length ? `<h4>Time differs (${D.time.length}) <button class="btn small" data-dall="time">Use the ${SRCN()} time for all</button></h4>
+      ${D.time.map(d => dfRow(d.id, `${cust(d.id)} · ${SRCN()} <b>${esc(d.sheet)}</b> · plan <b>${esc(d.plan)}</b>`,
+        `<button class="btn small primary" data-dsheet="${esc(d.id)}">Use ${SRCN()} time ${esc(d.sheet)}</button><button class="btn small" data-dkeep="${esc(d.id)}">Keep plan time ${esc(d.plan)}</button>`)).join("")}` : ""}
+    ${D.gone.length ? `<h4>On the plan, not on the ${SRCN()} (${D.gone.length})</h4>
       ${D.gone.map(i => dfRow(i, `${cust(i)} · ${esc(teamOfId(i))}`,
         `<button class="btn small danger" data-dgonerm="${esc(i)}">Remove from plan</button><button class="btn small" data-dgonekeep="${esc(i)}">Keep on plan</button>`)).join("")}` : ""}
-    ${D.manual.length ? `<h4>Added by hand, now on the 3D sheet (${D.manual.length})</h4>
-      ${D.manual.map(i => dfRow(i, cust(i), `<button class="btn small primary" data-dmanual="${esc(i)}">Use the 3D sheet's row</button>`)).join("")}` : ""}
-    ${D.fresh.length || held.length || gone.length ? `<h4>On the 3D sheet, not on the plan (${D.fresh.length + held.length + gone.length})</h4>
+    ${D.manual.length ? `<h4>Added by hand, now on the ${SRCN()} (${D.manual.length})</h4>
+      ${D.manual.map(i => dfRow(i, cust(i), `<button class="btn small primary" data-dmanual="${esc(i)}">Use the ${SRCN()}'s row</button>`)).join("")}` : ""}
+    ${D.fresh.length || held.length || gone.length ? `<h4>On the ${SRCN()}, not on the plan (${D.fresh.length + held.length + gone.length})</h4>
       ${D.fresh.map(i => dfRow(i, `${cust(i)} · new on the sheet, ${esc(DAY.facts[i].slot || "")} - waiting under Not on a team`,
         `<button class="btn small" data-dfreshok="${esc(i)}">OK, plan it</button><button class="btn small" data-dfreshrm="${esc(i)}">Don't plan it</button>`)).join("")}
       ${held.map(h => dfRow(h.order_id, `${esc(h.customer)} · ${esc(h.kind || "held")} ${esc(h.slot || "")}`, `<button class="btn small primary" data-addheld="${esc(h.key)}">+ Add to plan</button>`)).join("")}
@@ -1530,15 +1647,15 @@ function diffClick(b){
   const d = b.dataset;
   if (d.diffclose){ DIFF = null; renderDiff(); return true; }
   if (d.dsheet){ const r = DIFF.time.find(x => x.id === d.dsheet); delete state.times[d.dsheet]; diffDrop("time", d.dsheet); applyTimes();
-    save(`${d.dsheet} time synced to the 3D sheet${r ? " (" + r.plan + " → " + r.sheet + ")" : ""}`); paint(); return true; }
+    save(`${d.dsheet} time synced to the ${SRCN()}${r ? " (" + r.plan + " → " + r.sheet + ")" : ""}`); paint(); return true; }
   if (d.dkeep){ const r = DIFF.time.find(x => x.id === d.dkeep); diffDrop("time", d.dkeep);
-    save(`${d.dkeep} keeps the plan time${r ? " " + r.plan + " (3D sheet says " + r.sheet + ")" : ""}`); paint(); return true; }
+    save(`${d.dkeep} keeps the plan time${r ? " " + r.plan + " (" + SRCN() + " says " + r.sheet + ")" : ""}`); paint(); return true; }
   if (d.dall === "time"){ DIFF.time.forEach(r => delete state.times[r.id]); const n = DIFF.time.length; DIFF.time = []; applyTimes();
-    save(`${n} time(s) synced to the 3D sheet`); paint(); return true; }
+    save(`${n} time(s) synced to the ${SRCN()}`); paint(); return true; }
   if (d.dgonerm){ diffDrop("gone", d.dgonerm); removeOrder(d.dgonerm); return true; }
   if (d.dgonekeep){ const i = d.dgonekeep; if (state.sheetGone && state.sheetGone[i]){ state.extra[i] = state.sheetGone[i]; delete state.sheetGone[i]; }
-    diffDrop("gone", i); buildF(); applyTimes(); save(`${i} kept on the plan although it is not on the 3D sheet`); paint(); return true; }
-  if (d.dmanual){ delete state.extra[d.dmanual]; diffDrop("manual", d.dmanual); buildF(); applyTimes(); save(`${d.dmanual} now follows the 3D sheet's row`); paint(); return true; }
+    diffDrop("gone", i); buildF(); applyTimes(); save(`${i} kept on the plan although it is not on the ${SRCN()}`); paint(); return true; }
+  if (d.dmanual){ delete state.extra[d.dmanual]; diffDrop("manual", d.dmanual); buildF(); applyTimes(); save(`${d.dmanual} now follows the ${SRCN()}'s row`); paint(); return true; }
   if (d.dfreshok){ diffDrop("fresh", d.dfreshok); state.cur = d.dfreshok; renderDiff(); return true; }
   if (d.dfreshrm){ diffDrop("fresh", d.dfreshrm); removeOrder(d.dfreshrm); return true; }
   return false;
@@ -1553,14 +1670,14 @@ function renderRibbon(){
   const gone = state.removed.map(i => DAY.facts[i] || DAY.held[i]).filter(f => f && f.city === UI.city);
   const canRefresh = typeof loadDay === "function";
   if (!held.length && !gone.length){
-    rb.innerHTML = `<span class="rbt">✓ Every ${esc(UI.city)} order on the 3D sheet for this day is in the plan.</span>${canRefresh ? ` <button class="lnk" data-refresh="1">↻ Check the 3D sheet again</button>` : ""}`;
+    rb.innerHTML = `<span class="rbt">✓ Every ${esc(UI.city)} order on the ${SRCN()} for this day is in the plan.</span>${canRefresh ? ` <button class="lnk" data-refresh="1">↻ Check the ${SRCN()} again</button>` : ""}`;
     return;
   }
   const item = (f, act, key, kind) => `<span class="rbi" title="${esc((f.address || "") + (f.note ? " — " + f.note : ""))}"><b>${esc(f.order_id)}</b> <span class="muted">${esc(kind)} · sheet ${esc(f.slot || "—")}</span> ${esc(f.customer)} <button class="btn small" ${act}="${esc(key)}">+ Add</button></span>`;
-  rb.innerHTML = `<span class="rbt">On the 3D sheet, not in this plan (${held.length + gone.length}):</span>` +
+  rb.innerHTML = `<span class="rbt">On the ${SRCN()}, not in this plan (${held.length + gone.length}):</span>` +
     held.map(h => item(h, "data-addheld", h.key || h.order_id, h.kind || "held")).join("") +
     gone.map(f => item(f, "data-restore", f.order_id, "removed here")).join("") +
-    (canRefresh ? ` <button class="lnk" data-refresh="1">↻ Check the 3D sheet again</button>` : "");
+    (canRefresh ? ` <button class="lnk" data-refresh="1">↻ Check the ${SRCN()} again</button>` : "");
 }
 /* Stage 4 ISR list (13 Nov 2026, user): the same list as Installation > ISR, this city only, under the
  * live teams. Its own element, made once per day + city, so the 20-second live repaint never touches it. */
@@ -1586,7 +1703,8 @@ function paint(){
   ROOT.dataset.stage = state.stage;
   ROOT.querySelectorAll(".steps button").forEach(b => b.classList.toggle("on", Number(b.dataset.stage) === state.stage));
   const heldN = Object.values(DAY.held).filter(h => h.city === UI.city && !state.added.includes(h.key)).length;
-  $("sub").textContent = `${DAY.date_label} · ${UI.city} · ${IDS.length} orders · ${heldN} ISR / odd-time held back · leave ${BASE.name} from ${BASE.depart_earliest}`;
+  $("sub").textContent = `${DAY.date_label} · ${UI.city} · ${IDS.length} orders · ${heldN} ISR / odd-time held back · leave ${BASE.name} from ${BASE.depart_earliest}` +
+    (isK(srcOf()) ? ` · Korners${DAY.synced_at ? " read " + new Date(DAY.synced_at).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}) : ""}${DAY.k_err ? " (refresh failed: " + DAY.k_err + ")" : ""}` : "");
   renderHeader();
   renderRibbon();
   renderDiff();
@@ -1608,7 +1726,7 @@ on("click", e => {
   if (b.dataset.stage) go(Number(b.dataset.stage));
   if (b.dataset.go) go(Number(b.dataset.go));
   if (b.dataset.assign) assignTo(curId(), Number(b.dataset.assign));
-  if (b.dataset.treset){ delete state.times[b.dataset.treset]; applyTimes(); save(`${b.dataset.treset} back to the 3D sheet time`); paint(); }
+  if (b.dataset.treset){ delete state.times[b.dataset.treset]; applyTimes(); save(`${b.dataset.treset} back to the ${SRCN()} time`); paint(); }
   if (b.dataset.etareset){ delete (state.eta || {})[b.dataset.etareset]; save(`${b.dataset.etareset} ETA reset`); paint(); }
   if (b.dataset.shift) shift(b.dataset.team, Number(b.dataset.idx), Number(b.dataset.shift));
   if (idOf(b) === "b-undo") undo();
@@ -1624,7 +1742,11 @@ on("click", e => {
   }
   if (idOf(b) === "b-fit") drawMap(true);
   if (b.dataset.dshift) switchDate(addDays(UI.date, Number(b.dataset.dshift)));
-  if (b.dataset.setcity){ const c = b.dataset.setcity; haltPlay(); caption = ""; sync.flush().then(() => { UI.city = c; saveUI(); enterScope(); paint(); }); }
+  if (b.dataset.setcity){ const c = b.dataset.setcity; haltPlay(); caption = ""; sync.flush().then(async () => { UI.city = c; saveUI();
+    try { await loadDay(UI.date, planSrc()); } catch (e) { toast((e && e.message) || "Could not load that day", "bad"); }
+    enterScope(); paint(); }); }
+  if (b.dataset.setsrc){ clickSource(b.dataset.setsrc); return; }
+  if (b.dataset.ksync){ checkSheet(); return; }
   if (idOf(b) === "b-history") sync.openHistory();
   if (b.dataset.remove) removeOrder(b.dataset.remove);
   if (b.dataset.restore) restoreOrder(b.dataset.restore);
@@ -1680,7 +1802,7 @@ on("change", e => {
     if (el.value) state.eta[id] = el.value; else delete state.eta[id];
     save(`${id} ETA ${el.value || "reset"}`); paint();
   }
-  if (el.matches("input[data-time]")){ if (el.value) state.times[el.dataset.time] = el.value; else delete state.times[el.dataset.time]; applyTimes(); state.cur = el.dataset.time; save(`${el.dataset.time} appointment time ${el.value || "back to the 3D sheet's"}`); paint(); }
+  if (el.matches("input[data-time]")){ if (el.value) state.times[el.dataset.time] = el.value; else delete state.times[el.dataset.time]; applyTimes(); state.cur = el.dataset.time; save(`${el.dataset.time} appointment time ${el.value || "back to the " + SRCN() + "'s"}`); paint(); }
   if (el.matches("select[data-team-for]")){ if (playing) stopPlay(); assignTo(el.dataset.teamFor, el.value === "" ? "" : Number(el.value)); }
   if (idOf(el) === "wave") restart(el.value, true);
   if (idOf(el) === "sortSel"){ UI.sort = el.value; saveUI(); paint(); }
@@ -1744,6 +1866,7 @@ const SKELETON = `<div class="stp" data-stage="1">
   <h1>Step-by-step Scheduler</h1>
   <span class="datebox"><button class="dbtn" data-dshift="-1" aria-label="Previous day">◀</button><input type="date" id="stp-dateSel" class="hsel" aria-label="Date"><button class="dbtn" data-dshift="1" aria-label="Next day">▶</button></span>
   <div class="cityseg" id="stp-citySeg" role="group" aria-label="City"></div>
+  <div class="cityseg srcseg" id="stp-srcSeg" role="group" aria-label="Schedule source"></div>
   <span class="sub" id="stp-sub"></span>
   <span class="stpsync" id="stp-sync"></span>
   <button class="btn small" id="stp-b-xlsx" title="Download this day's plan as an Excel workbook (works in every stage)">⬇ Excel</button>
@@ -1827,7 +1950,7 @@ export async function render(mount, state){
     const pc = state && state.params && state.params.get("city");
     if (pc === "Dubai" || pc === "Abu Dhabi") UI.city = pc;
     saveUI();
-    await loadDay(UI.date);
+    await loadDay(UI.date, planSrc());
   } catch (e) {
     ROOT.querySelector("#stp-s1").innerHTML = `<div class="panel"><b>Could not open the scheduler.</b> ${esc((e && e.message) || e)}</div>`;
     return;

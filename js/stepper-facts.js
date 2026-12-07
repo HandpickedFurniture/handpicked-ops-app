@@ -187,6 +187,10 @@ export function buildDay(raw, R) {
     const rec = { order_id: oid, city: row.city, slot, customer: (row.customer_name || "").trim(), phone: row.phone,
                   address: addr, lat, lng, loc_note: locNote, loc_confidence: conf, emaar: !!row.emaar_db, emaar_maybe: !!row.emaar_maybe && !row.emaar_db, villa,
                   entry_type: et, status: row.status, sheet_notes: row.notes, sheet_duration: row.sheet_duration_min, ...w };
+    // Korners OMS source (7 Dec 2026): which Korners team has the visit; the 3D sheet's rows carry none of this
+    if (row.korners_task) rec.korners = { task: row.korners_task, ref: row.order_ref || "", status: row.korners_status || "",
+      team_id: row.korners_team_id || null, team: row.korners_team || "", team_no: row.korners_team_no == null ? null : Number(row.korners_team_no),
+      end: row.korners_end || null };
     const odd = row.time_unscheduled || t === null || t < oddLo || t >= oddHi;
     if (et !== "installation" || odd) {
       rec.kind = et === "issue_resolution" ? "ISR" : (et !== "installation" ? et.replace(/_/g, " ").replace(/\b\w/g, (x) => x.toUpperCase()) : "Odd time");
@@ -207,5 +211,5 @@ export function buildDay(raw, R) {
     const k = facts[h.order_id] ? `${h.order_id}-${h.kind.replace(/ /g, "")}` : h.order_id;
     h.key = k; held[k] = h;
   }
-  return { facts, held, synced_at: synced };
+  return { facts, held, synced_at: synced || raw.synced_at || "" };
 }
