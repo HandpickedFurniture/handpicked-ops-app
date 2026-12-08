@@ -1301,8 +1301,6 @@ const scopeHtml = o => scopeParts(o).map(p => p.warn ? `<span class="warn">${esc
 function pdfOnePager(){
   const P = payload();
   if (!P.teams.length){ toast("No team has any orders yet.", ""); return; }
-  const w = window.open("", "_blank");
-  if (!w){ toast("The browser blocked the pop-up. Allow pop-ups for this site and try again.", "bad"); return; }
   const d = new Date(UI.date + "T00:00:00"), jobs = P.teams.reduce((a, t) => a + t.orders.length, 0);
   const hmOnly = (s) => String(s || "").slice(0, 5);
   const pinned = (o) => { const f = F[o.order_id] || {}; return f.lat != null && !f.loc_unknown; };
@@ -1320,8 +1318,7 @@ function pdfOnePager(){
   const all = P.teams.flatMap(t => t.orders), emaar = all.filter(o => o.emaar).map(o => o.order_id);
   const watch = [["No map pin", all.filter(o => !pinned(o)).map(o => o.order_id)],
     ["Phone not in +971 format", all.filter(o => o.phone && !String(o.phone).startsWith("+")).map(o => o.order_id)]].filter(([, ids]) => ids.length);
-  w.document.open();
-  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Schedule ${esc(UI.date)} ${esc(UI.city)}</title><style>
+  const html = (`<!doctype html><html><head><meta charset="utf-8"><title>Schedule ${esc(UI.date)} ${esc(UI.city)}</title><style>
     @page{size:A4 landscape;margin:6mm}
     *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
     html,body{margin:0}
@@ -1335,7 +1332,10 @@ function pdfOnePager(){
     td.oid{font-weight:700;width:7%}.em{color:#b45309;font-weight:400}
     td.tc{font-weight:700;white-space:nowrap;width:9%}td.sc{width:14%}
     .warn{color:#b91c1c;font-weight:700}.np{color:#b91c1c}.watch{margin-top:5px;font-size:.8em;color:#374151}
+    .pbar{margin:0 0 6px;font-size:14px}.pbar button{font-size:14px;padding:6px 14px;cursor:pointer}
+    @media print{.pbar{display:none}}
   </style></head><body>
+    <div class="pbar"><button onclick="window.print()">Print / Save as PDF</button></div>
     <h1>Installation schedule - ${esc(d.toLocaleDateString("en-GB", {weekday: "long", day: "numeric", month: "long", year: "numeric"}))} (${esc(UI.city)})</h1>
     <div class="sub">${P.teams.length} teams, ${jobs} orders. 2L / 1L = windows with two / one layer. Times = ${SRCN()} booking; end = start + estimate. Emaar: ${emaar.length ? esc(emaar.join(", ")) : "none"}.</div>
     <table id="g"><thead><tr><th>Team</th><th>Crew / leave</th><th>Order</th><th>Customer</th><th>Area</th><th>Time (${SRCN()})</th><th>Scope</th><th>Notes</th></tr></thead><tbody>${rows}</tbody></table>
@@ -1344,9 +1344,15 @@ function pdfOnePager(){
       var fs = 12, max = 190 * 3.7795; // 190 mm of usable height, in CSS px
       function fit(){ document.body.style.fontSize = fs + "px";
         if (document.documentElement.scrollHeight > max && fs > 4){ fs -= 0.25; fit(); } }
-      fit(); setTimeout(function(){ window.print(); }, 350);
+      fit();
     <\/script></body></html>`);
-  w.document.close();
+  /* 8 Dec 2026: the page used to be written into window.open("") and print itself. That blank tab shares the app's
+   * process, so Chrome's print dialog froze the app (Stage 3 "Run" with the PDF ticked looked hung). Now it opens
+   * as its own blob page with noopener and prints only when the Print button there is pressed. */
+  const url = URL.createObjectURL(new Blob([html], {type: "text/html"}));
+  const a = Object.assign(document.createElement("a"), {href: url, target: "_blank", rel: "noopener"});
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 /* ---------------- map ---------------- */
