@@ -290,6 +290,17 @@ function paintTabs() {
  * and three taps in a row should settle on the third, not replay all three. */
 let busy = false;
 let again = false;
+
+/* Browser tab title (user, 9 Dec 2026): with several tabs open every one read "Handpicked Operati..." and
+ * the module could not be told apart. The module name comes FIRST, because a narrow tab shows only the
+ * first few letters; the short "HF" suffix is what gets cut. */
+function setTabTitle(name, def, params) {
+  let label = tr(def.key);
+  if (name === "reports" && params.get("rep") === "production") label = tr(PLANNING_TAB.key);
+  else if (name === "status" && params.get("view") === "isr") label = tr("nav.isr");
+  document.title = (label && label !== def.key ? label : "Handpicked") + " · HF";
+}
+
 async function route() {
   if (busy) { again = true; return; }
   busy = true;
@@ -302,6 +313,7 @@ async function route() {
 
     const main = $("#main");
     if (!isSignedIn()) {
+      document.title = "Handpicked Operations";
       paintTabs();
       $("#tabs").classList.add("hidden");
       renderLogin(main, afterSignIn);
@@ -320,6 +332,7 @@ async function route() {
     paintTabs();
 
     const def = ROUTES[name] || ROUTES.home;
+    setTabTitle(name, def, params);
     const state = { filters, params, count: null };
     await def.render(main, state, (f) => setFilters(name, f));
   } catch (e) {

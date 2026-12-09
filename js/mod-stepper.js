@@ -71,8 +71,54 @@ function kSupplier(n){ const t = ((DAY && DAY.kteams) || []).find(x => x.city ==
 // the Korners team an order is on, as a chip (Korners modes only)
 function kchip(id){ const k = F[id] && F[id].korners; if (!k || !isK(srcOf())) return "";
   return k.team ? ` <span class="chip" title="Korners ${esc(k.task)} · ${esc(k.ref)} · ${esc(k.status)}">K: ${esc(k.team)}</span>` : ` <span class="chip warn" title="Korners ${esc(k.task)} · ${esc(k.status)}">K: no team</span>`; }
+/* ---------------- ISR: where it was called from, and who went to the site before (user, 9 Dec 2026) ----------------
+ * Korners does not show that a visit is an issue resolution (only some REVISIT tasks are), so on a Korners day
+ * fn_sched_day_raw_korners also reads the 3D sheet the old way: a visit the sheet calls ISR that day becomes an
+ * ISR here too (isr_src), and a sheet ISR Korners lacks comes in as a held row. The "ISR technicians" button asks
+ * fn_order_site_visits who visited the site earlier (Tookan arrivals first, then Korners, then the WhatsApp
+ * Team-group posts); the crew names come from the WhatsApp group names of that day. */
+const TECH = {};   // order id -> [{day, team_no, outcome, first_visit, src, members, technicians, drivers}] (this day + city)
+let techBusy = false;
+const TKEY = () => STORAGE_PREFIX + "stepper-tech-" + UI.date + "-" + UI.city;
+function loadTech(){ Object.keys(TECH).forEach(k => delete TECH[k]);
+  try { Object.assign(TECH, JSON.parse(localStorage.getItem(TKEY()) || "{}")); } catch (e) {} }
+const ISR_FROM = {korners: ["ISR in Korners", ""], sheet: ["ISR per 3D sheet", "warn"], both: ["ISR: Korners + 3D sheet", ""], sheet_only: ["ISR per 3D sheet - not in Korners", "warn"]};
+function isrInfoF(f){
+  if (!f || f.kind !== "ISR") return "";
+  const from = f.isr_src && ISR_FROM[f.isr_src];
+  const chip = from ? ` <span class="chip ${from[1]}" title="${esc((f.sheet_status ? "3D sheet: " + f.sheet_status + ". " : "") + (f.sheet_issue || ""))}">${esc(from[0])}</span>` : "";
+  const v = TECH[f.order_id];
+  if (v === undefined) return chip;
+  const dd = d => new Date(d + "T00:00:00").toLocaleDateString("en-GB", {day: "2-digit", month: "short"});
+  const one = x => {
+    const names = (x.technicians || []).length ? x.technicians : (x.members || []);
+    const rest = (x.members || []).filter(m => !names.includes(m));
+    const who = names.length ? `<b>${esc(names.join(" & "))}</b>${rest.length ? " (+ " + esc(rest.join(", ")) + ")" : ""}` : `<span class="muted">crew not on file</span>`;
+    const src = {tookan: "Tookan", korners: "Korners", whatsapp: "WhatsApp only (planned)"}[x.src] || x.src;
+    return `<span title="${esc("Team " + x.team_no + " · " + (x.outcome || "no outcome") + " · from " + src + (x.first_visit ? " · first visit" : ""))}">${who} · T${x.team_no} · ${dd(x.day)}${x.outcome === "Failed" ? " ✗" : ""}</span>`;
+  };
+  return chip + `<div class="isrtech" style="font-size:12px;margin-top:2px">👷 ${v.length ? "Visited before: " + v.slice(0, 2).map(one).join(" · ") : '<span class="muted">no earlier site visit found (Tookan / Korners / WhatsApp)</span>'}</div>`;
+}
+const isrInfo = id => isrInfoF(F[id]);
+const techBtn = `<button class="btn small" data-isrtech="1" title="Find who visited the site before, for every ISR on this day: Tookan, Korners and the WhatsApp Team groups">👷 ISR technicians</button>`;
+async function fetchTechs(){
+  if (techBusy) return;
+  const ids = new Set();
+  Object.values(F).forEach(f => { if (f.city === UI.city && f.kind === "ISR") ids.add(f.order_id); });
+  Object.values((DAY && DAY.held) || {}).forEach(h => { if (h.city === UI.city) ids.add(h.order_id); });
+  if (!ids.size){ toast("No ISR order on " + UI.date + " for " + UI.city); return; }
+  techBusy = true; toast("Looking up who visited " + ids.size + " ISR order" + (ids.size > 1 ? "s" : "") + " before…");
+  try {
+    const r = await rpc("fn_order_site_visits", {p_orders: [...ids], p_before: UI.date}) || {};
+    ids.forEach(i => { TECH[i] = r[i] || []; });
+    try { localStorage.setItem(TKEY(), JSON.stringify(TECH)); } catch (e) {}
+    const found = [...ids].filter(i => TECH[i].length).length;
+    toast(`Technicians: ${found} of ${ids.size} ISR order${ids.size > 1 ? "s" : ""} had an earlier site visit on record`);
+  } catch (e) { toast((e && e.message) || "Could not look up the technicians", "bad"); }
+  finally { techBusy = false; if (ROOT && ROOT.isConnected) paint(); }
+}
 function buildF(){
-  LEG.clear();                                    // locations may have changed (pins, refreshed sheet)
+  LEG.clear();                                   // locations may have changed (pins, refreshed sheet)
   F = clone(DAY.facts);
   (state.added || []).forEach(i => { if (DAY.held[i]) { F[i] = clone(DAY.held[i]); F[i].hold = true; } });
   Object.entries(state.extra || {}).forEach(([i, f]) => { F[i] = clone(f); F[i].manual = true; });
@@ -103,6 +149,7 @@ function enterScope(){
   DAY = DAYS[dk(UI.date, src)] || DAYS[dk(UI.date, "3d")]; T = {}; KM = {};
   state = saved || {added: [], extra: {}, removed: [], source: src};
   state.added = state.added || []; state.extra = state.extra || {}; state.removed = state.removed || [];
+  loadTech();
   buildF();
   if (!saved) { state = fresh(undefined, src); buildF(); }
   else if (!(state.teams || []).length){ state.teams = [{team: 1, name: "Team 1", members: []}]; state.assign[1] = state.assign[1] || []; }   // plan saved by the crashing build
@@ -501,6 +548,7 @@ function renderStage1(){
     <button class="btn small" id="stp-b-undo" ${state.history.length ? "" : "disabled"}>↶ Undo</button>
     <button class="btn small" id="stp-b-addteam">+ Team</button>
     <button class="btn small" id="stp-b-addorder">+ Add order</button>
+    ${techBtn}
     <button class="btn small ${resetArmed ? "danger" : ""}" id="stp-b-reset" title="Clears every assignment, edited time, added or removed order and note for this date and city">${resetArmed ? "Press again to clear everything" : "Start again"}</button>
     <label class="muted">First wave <select id="stp-wave">${slotsNow().map(x => `<option ${x === state.wave ? "selected" : ""}>${x}</option>`).join("")}</select></label>
     <label class="muted"><input type="checkbox" id="stp-early" ${state.allowEarly ? "checked" : ""}> later orders may start 2 h early</label>
@@ -533,7 +581,7 @@ function renderStage1(){
       const note = st ? (st.late ? `<span class="chip bad">TIME CHANGE +${st.late}</span>` : st.minor ? `<span class="chip warn">starts ${hm(st.start)} (+${st.minor})</span>` : st.wait > 15 ? `<span class="chip">waits ${Math.round(st.wait)} min</span>` : "") + (st.over ? `<span class="chip bad">ends after limit</span>` : "") : "";
       return `<tr class="orow ${f.emaar ? (f.maybe ? "emaar maybe" : "emaar") : ""} ${f.kind === "ISR" ? "isr" : ""} ${oid === id ? "focused" : ""}" data-focus="${oid}" style="${tn ? `border-left:6px solid ${teamColor(tn)}` : "border-left:6px solid transparent"}">
         <td><b>${esc(oid)}</b> <button class="lnk" data-remove="${oid}" title="Remove from this list" aria-label="Remove ${oid}">✕</button>${f.hold ? ' <span class="chip warn">ISR / odd time</span>' : f.manual ? ' <span class="chip">added</span>' : ""}<div class="muted" style="font-size:12px">${esc(f.city)} · <label class="etog ${f.emaar ? "on" : ""}" title="${f.maybe ? "The address MIGHT be Emaar: tick or untick to decide" : f.emaar_auto ? "The address looks like Emaar" : "The address does not look like Emaar"}${state.emaarSet && oid in state.emaarSet ? " - you changed it" : ""}"><input type="checkbox" data-emaar="${oid}" ${f.emaar ? "checked" : ""}>Emaar${state.emaarSet && oid in state.emaarSet ? "*" : ""}</label> · <label class="etog ${f.kind === "ISR" ? "on" : ""}" title="Tag this order as an ISR (issue resolution): flat ${R.isr_flat_min} min, dotted border"><input type="checkbox" data-isr="${oid}" ${f.kind === "ISR" ? "checked" : ""}>ISR</label>${f.scaffolding ? " · scaffolding" : ""}${f.motor ? " · motor" : ""}</div></td>
-        <td>${esc(f.customer)}<div class="muted" style="font-size:12px">${esc(f.address)}</div><div>${locHtml(oid)}${kchip(oid)}${f.gone3d ? ` <span class="chip bad" title="It was on the ${SRCN()} when it was planned">not on the ${SRCN()} now</span>` : ""}</div></td>
+        <td>${esc(f.customer)}<div class="muted" style="font-size:12px">${esc(f.address)}</div><div>${locHtml(oid)}${kchip(oid)}${f.gone3d ? ` <span class="chip bad" title="It was on the ${SRCN()} when it was planned">not on the ${SRCN()} now</span>` : ""}${isrInfo(oid)}</div></td>
         <td><input type="time" step="300" value="${esc(f.slot)}" data-time="${oid}" aria-label="Start time of ${oid}">${st ? `<div class="muted" style="font-size:11px;white-space:nowrap">ETA <input type="time" step="300" class="tin" value="${hm(st.arrive)}" data-eta="${oid}" aria-label="ETA of ${oid}" title="Change when the team arrives and starts">${st.eta_set ? ` <button class="lnk" data-etareset="${oid}">reset</button>` : ""}</div>` : ""}${f.slot !== f.sheet_slot ? `<div class="muted" style="font-size:11.5px">sheet ${esc(f.sheet_slot)} <button class="lnk" data-treset="${oid}">reset</button></div>` : ""}</td>
         <td>${winViz(f)}</td>
         <td>${etaViz(oid, st, tn)}</td>
@@ -584,7 +632,7 @@ function renderStage2(){
   const gone2 = state.removed.map(i => DAY.facts[i] || DAY.held[i]).filter(f => f && f.city === UI.city);
   $("tray").classList.toggle("waiting", q.length > 0);
   $("tray").innerHTML = `<div class="trh"><h2>Not on a team${q.length ? ` (${q.length})` : ""}</h2>
-      <span class="trb"><button class="btn small" id="stp-b-addteam" title="A new, empty team on the end; drag orders onto it">+ Team</button><button class="btn small" id="stp-b-addorder" title="Add an ISR / odd-time order or a new one; it lands here, then drag it onto a team">+ Add order</button></span></div>
+      <span class="trb"><button class="btn small" id="stp-b-addteam" title="A new, empty team on the end; drag orders onto it">+ Team</button><button class="btn small" id="stp-b-addorder" title="Add an ISR / odd-time order or a new one; it lands here, then drag it onto a team">+ Add order</button>${techBtn}</span></div>
     ${gone2.length ? `<div class="muted" style="font-size:11.5px">Removed: ${gone2.map(f => `<span class="chip">${esc(f.order_id)} ${esc(f.customer)} <button class="lnk" data-restore="${esc(f.order_id)}">restore</button></span>`).join(" ")}</div>` : ""}
     <div class="trr">` + (q.length
     ? `<div class="tray">${q.map(i => `<span class="qcard ${F[i].emaar ? (F[i].maybe ? "emaar maybe" : "emaar") : ""} ${F[i].kind === "ISR" ? "isr" : ""}" draggable="true" data-id="${i}" title="Drag onto a team">${esc(F[i].slot)} · <b>${i}</b> ${esc(F[i].customer)} <span class="muted">· ${F[i].windows} win</span> <label class="etog ${F[i].emaar ? "on" : ""}" draggable="false"><input type="checkbox" data-emaar="${i}" draggable="false" ${F[i].emaar ? "checked" : ""}>E</label>${F[i].loc_unknown ? ` <button class="lnk pickpin" data-pickpin="${esc(i)}" draggable="false" title="Unknown location: pick it on the map">📍?</button>` : ""}</span>`).join("")}<span class="muted" style="font-size:11px">drag onto a team</span></div>`
@@ -605,7 +653,7 @@ function renderStage2(){
         <div class="l1"><span class="sheett" title="Time on the ${SRCN()}"><span>${SRCS()}</span><b>${esc(f.sheet_slot)}</b></span>${f.slot !== f.sheet_slot ? `<em class="youset" title="You changed the time">→ ${esc(f.slot)}</em>` : ""}<span class="who" title="${esc(s.id + " " + f.customer)}"><span class="oid">${s.id}</span> ${esc(f.customer)}</span><button class="lnk rmx" data-remove="${s.id}" title="Remove from this day's plan (you can restore it above)" aria-label="Remove ${s.id}">✕</button></div>
         <div class="pt">Appt <input type="time" step="300" class="tin" value="${esc(f.slot)}" data-time="${s.id}" draggable="false" title="Change the appointment time" aria-label="Start time of ${s.id}"> · Planned <b>${hm(s.start)}–${hm(s.end)}</b> · ETA <input type="time" step="300" class="tin" value="${hm(s.arrive)}" data-eta="${s.id}" draggable="false" title="Change when the team arrives and starts" aria-label="ETA of ${s.id}">${s.eta_set ? ` <button class="lnk" data-etareset="${s.id}" draggable="false">reset</button>` : ""} <label class="isrtog"><input type="checkbox" data-isr="${s.id}" draggable="false" ${f.kind === "ISR" ? "checked" : ""}>ISR</label>${s.delay > 0 ? ` <span class="chip ${s.late ? "bad" : "warn"}">+${s.delay}</span>` : ""}${s.over ? ` <span class="chip bad">after limit</span>` : ""}</div>
         <div class="ad" title="${esc(f.address)}">${esc(f.address)}</div>
-        <div class="locl">${locHtml(s.id, true)}${kchip(s.id)}${f.gone3d ? ` <span class="chip bad">not on the ${SRCN()} now</span>` : ""}${f.isr_id ? ` ${isrChip(f.isr_id)}` : ""}</div>
+        <div class="locl">${locHtml(s.id, true)}${kchip(s.id)}${f.gone3d ? ` <span class="chip bad">not on the ${SRCN()} now</span>` : ""}${f.isr_id ? ` ${isrChip(f.isr_id)}` : ""}${isrInfo(s.id)}</div>
         <div class="jw2"><label class="etog ${f.emaar ? "on" : ""}" draggable="false" title="${f.maybe ? "The address MIGHT be Emaar: tick or untick to decide" : "Tick if this is an Emaar property (the card turns yellow; remembered for the address)"}"><input type="checkbox" data-emaar="${s.id}" draggable="false" ${f.emaar ? "checked" : ""}>${f.maybe ? "Emaar?" : "Emaar"}</label> · ${workLineHtml(s.id)}</div>
         ${specialsHtml(s.id)}
         <input class="onote2" data-onote="${s.id}" data-team="${t.team}" draggable="false" value="${esc(notes().order[s.id] || "")}" placeholder="Note (goes on WhatsApp)" aria-label="Note for ${s.id}"></div>`;
@@ -671,7 +719,7 @@ function renderIsrTray(){
   box.innerHTML = `<div class="trh"><h2>ISR cards (${show.length}${show.length !== mine.length ? " of " + mine.length : ""})</h2>
       <span class="trb"><label class="muted">Readiness <select id="stp-isrfilter">
         ${[["all", "All"], ["waiting", "Waiting"], ["received", "Received back"], ["ready", "Ready"], ["return", "To return to supplier"]].map(([v, l]) => `<option value="${v}" ${f === v ? "selected" : ""}>${l}${v === "all" ? "" : " (" + cnt(v) + ")"}</option>`).join("")}</select></label>
-      <button class="btn small" data-isrreload="1">↻</button> <a class="btn small" href="#/status?view=isr" target="_blank" rel="noopener">Open ISR list ↗</a></span></div>
+      ${techBtn} <button class="btn small" data-isrreload="1">↻</button> <a class="btn small" href="#/status?view=isr" target="_blank" rel="noopener">Open ISR list ↗</a></span></div>
     ${ISRC.err ? `<div class="chip bad">${esc(ISRC.err)}</div>` : ""}
     <div class="isrcards">${show.length ? show.map(r => { const on = isrOnPlan(r.id), rd = RD[r.readiness] || RD.waiting;
       return `<div class="isrcard ${on ? "onplan" : ""}" draggable="${on ? "false" : "true"}" data-id="isr:${r.id}" title="${on ? "Already on the plan" : "Drag onto a team"}">
@@ -1553,7 +1601,7 @@ function openAdd(){
   $("addbody").innerHTML = `
     <h2 style="margin:0 0 6px">Add an order to ${esc(UI.city)}</h2>
     <h3>From the held list (ISR / odd time)</h3>
-    ${held.length ? held.map(h => `<div class="heldrow"><div><b>${esc(h.order_id)}</b> <span class="chip warn">${esc(h.entry_type === "issue_resolution" ? "ISR" : "odd time")}</span> ${esc(h.customer)} · sheet ${esc(h.slot)} · ${h.minutes} min
+    ${held.length ? held.map(h => `<div class="heldrow"><div><b>${esc(h.order_id)}</b> <span class="chip warn">${esc(h.entry_type === "issue_resolution" ? "ISR" : "odd time")}</span> ${esc(h.customer)} · sheet ${esc(h.slot)} · ${h.minutes} min${isrInfoF(h)}
         <div class="muted" style="font-size:12px">${esc(h.address)}</div></div><button class="btn small" data-addheld="${esc(h.key)}">Add</button></div>`).join("") : `<div class="muted">Nothing held back for ${esc(UI.city)} on this date.</div>`}
     <h3>A new order</h3>
     <div class="formgrid">
@@ -1761,6 +1809,7 @@ on("click", e => {
   if (diffClick(b)) return;
   if (b.dataset.pickpin){ picking === b.dataset.pickpin ? endPick() : startPick(b.dataset.pickpin); return; }
   if (idOf(b) === "b-pickcancel"){ endPick(); return; }
+  if (b.dataset.isrtech){ fetchTechs(); return; }
   if (b.dataset.isrreload){ loadIsr().then(renderIsrTray); return; }
   if (idOf(b) === "b-addorder") openAdd();
   if (idOf(b) === "b-addclose") closeAdd();
