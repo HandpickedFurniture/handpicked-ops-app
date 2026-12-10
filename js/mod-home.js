@@ -8,7 +8,7 @@ import { api, isSignedIn, currentActor, isViewer } from "./api.js";
 import { tr } from "./i18n.js";
 import { DATE_BUCKETS, bucketOf } from "./config.js";
 import { $, esc, el, num, loading, chip } from "./ui.js";
-import { LINK_GROUPS, APP_TILES, SITE_SOURCE } from "./links.js";
+import { LINK_GROUPS, APP_TILES } from "./links.js";
 import { syncBar } from "./sync.js";
 
 export async function render(mount, state) {
@@ -83,7 +83,14 @@ export async function render(mount, state) {
 
   /* ---- the internal links */
   const box = $("#homelinks", mount);
+  let linkRows = [];
+  try {   // signed-in staff only (RLS); never shipped in the public repo
+    linkRows = await api("/rest/v1/internal_links?select=grp,sort,label,url&order=sort");
+  } catch (e) { /* the module tiles above still work */ }
+  const siteSource = (linkRows.find((r) => r.grp === "grp.source") || {}).url;
   LINK_GROUPS.forEach((g) => {
+    g.links = linkRows.filter((r) => r.grp === g.key);
+    if (!g.links.length) return;
     const live = g.links.filter((l) => l.url);
     const dead = g.links.filter((l) => !l.url);
     box.appendChild(el(`
@@ -108,7 +115,7 @@ export async function render(mount, state) {
       </div>`));
   });
 
-  box.appendChild(el(`<div class="muted" style="text-align:center;padding:6px 0 18px">
-    ${esc(tr("home.source"))} <a href="${esc(SITE_SOURCE)}" target="_blank" rel="noopener">Google Sites</a>
+  if (siteSource) box.appendChild(el(`<div class="muted" style="text-align:center;padding:6px 0 18px">
+    ${esc(tr("home.source"))} <a href="${esc(siteSource)}" target="_blank" rel="noopener">Google Sites</a>
   </div>`));
 }

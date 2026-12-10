@@ -37,9 +37,9 @@ create table if not exists public.punctuality_source (
   last_read_at timestamptz, last_rows int, last_error text);
 
 insert into public.punctuality_source (source, vertical, city, sheet_id, gid) values
-  ('kurtains-dubai',    'Kurtains', 'Dubai',     '1Abnk3vT2hs6fV_AbowL7w5KgKEXHxxDSYIwuDt1Gp-g', '0'),
-  ('kurtains-abudhabi', 'Kurtains', 'Abu Dhabi', '1Abnk3vT2hs6fV_AbowL7w5KgKEXHxxDSYIwuDt1Gp-g', '1154779886'),
-  ('floorz-dubai',      'Floorz',   'Dubai',     '1Abnk3vT2hs6fV_AbowL7w5KgKEXHxxDSYIwuDt1Gp-g', '517999109')
+  ('kurtains-dubai',    'Kurtains', 'Dubai',     '<SHEET_ID: kept in the database, not in this public repo>', '0'),
+  ('kurtains-abudhabi', 'Kurtains', 'Abu Dhabi', '<SHEET_ID: kept in the database, not in this public repo>', '1154779886'),
+  ('floorz-dubai',      'Floorz',   'Dubai',     '<SHEET_ID: kept in the database, not in this public repo>', '517999109')
 on conflict (source) do nothing;
 
 -- ======================================================================= one row per task
