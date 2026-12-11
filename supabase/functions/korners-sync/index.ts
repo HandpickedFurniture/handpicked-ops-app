@@ -8,6 +8,10 @@
  * The account lives in the Edge Function secrets KORNERS_EMAIL / KORNERS_PASSWORD, which the user sets in
  * the Supabase dashboard. They are never in the app, the repo, a response or a log line.
  *
+ * 11 Dec 2026: ALSO called on a schedule by pg_cron through fn_korners_run_sync(), which sends the Vault secret
+ * korners_sync_secret in an x-sync-key header (the same pattern as punctuality-sync). Every scheduled run writes
+ * one row to korners_sync_run. Keep verify_jwt = true (the cron sends the public anon key as its Bearer).
+ *
  * Caller: a signed-in person of the ops app (the Step scheduler, when it opens a day in a Korners mode or
  * on its Refresh button). verify_jwt does not reject a MISSING Authorization header, so the function
  * asks Supabase Auth who the token belongs to and refuses anything that is not a real user.
@@ -26,7 +30,7 @@ function cors(origin: string | null) {
   const allow = origin && ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
   return {
     "Access-Control-Allow-Origin": allow,
-    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-sync-key",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Vary": "Origin",
   };
@@ -41,6 +45,13 @@ async function sb(path: string, init: RequestInit = {}) {
   if (!r.ok) throw new Error("db " + r.status + " " + path.slice(0, 40) + ": " + t.slice(0, 200));
   return t ? JSON.parse(t) : null;
 }
+
+const sameSecret = (a: string, b: string) => {
+  if (!a || !b || a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+};
 
 const str = (v: unknown, max = 300): string | null => {
   if (v === null || v === undefined) return null;
@@ -135,15 +146,36 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors(origin) });
   if (req.method !== "POST") return reply(405, { error: "POST only" });
 
-  // who is calling: a real signed-in user, not the public key and not nobody
-  const authz = req.headers.get("Authorization") ?? "";
-  if (!/^bearer\s+\S+/i.test(authz)) return reply(401, { error: "Not signed in" });
-  const who = await fetch(SUPABASE_URL + "/auth/v1/user", { headers: { apikey: ANON_KEY || SERVICE_KEY, Authorization: authz } });
-  const user = who.ok ? await who.json().catch(() => null) : null;
-  if (!user || !user.id) return reply(401, { error: "Not signed in" });
+  // who is calling: either the scheduled job (x-sync-key = Vault secret korners_sync_secret, held only by
+  // fn_korners_run_sync) or a real signed-in user. Never the public key alone and never nobody.
+  const syncKey = req.headers.get("x-sync-key") ?? "";
+  let byCron = false;
+  if (syncKey) {
+    try {
+      const want = String(await sb("rpc/fn_wa_secret", { method: "POST", body: JSON.stringify({ p_name: "korners_sync_secret" }) }) ?? "");
+      byCron = sameSecret(syncKey, want);
+    } catch { byCron = false; }
+    if (!byCron) return reply(403, { error: "forbidden" });
+  } else {
+    const authz = req.headers.get("Authorization") ?? "";
+    if (!/^bearer\s+\S+/i.test(authz)) return reply(401, { error: "Not signed in" });
+    const who = await fetch(SUPABASE_URL + "/auth/v1/user", { headers: { apikey: ANON_KEY || SERVICE_KEY, Authorization: authz } });
+    const user = who.ok ? await who.json().catch(() => null) : null;
+    if (!user || !user.id) return reply(401, { error: "Not signed in" });
+  }
 
-  let body: { from?: string; to?: string } = {};
+  let body: { from?: string; to?: string; trigger?: string } = {};
   try { body = await req.json(); } catch { /* empty is fine */ }
+  // every scheduled run leaves one row (korners_sync_run), so a silent failure shows up
+  const logRun = async (result: unknown, error: string | null) => {
+    if (!byCron) return;
+    try {
+      await sb("korners_sync_run", {
+        method: "POST", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ at: new Date().toISOString(), trigger: String(body.trigger ?? "cron").slice(0, 40), result, error }),
+      });
+    } catch { /* the response still carries it */ }
+  };
   const today = new Date(Date.now() + 4 * 3600 * 1000).toISOString().slice(0, 10);
   const from = isoDay(body.from) ?? today;
   const to = isoDay(body.to) ?? from;
@@ -176,9 +208,13 @@ Deno.serve(async (req: Request) => {
       if (stale.length > tasks.length) kept = `left ${stale.length} older visits in place: Korners returned only ${tasks.length}`;
       else { await sb(`korners_task?${window}&synced_at=lt.${encodeURIComponent(stamp)}`, { method: "DELETE" }); removed = stale.length; }
     }
-    return reply(200, { ok: true, from, to, teams: teams.length, tasks: tasks.length, removed, note: kept || undefined, synced_at: stamp });
+    const out = { ok: true, from, to, teams: teams.length, tasks: tasks.length, removed, note: kept || undefined, synced_at: stamp };
+    await logRun(out, null);
+    return reply(200, out);
   } catch (e) {
     const status = (e as any)?.status ?? 500;
-    return reply(status, { error: String((e as Error)?.message ?? e) });
+    const msg = String((e as Error)?.message ?? e);
+    await logRun(null, msg.slice(0, 300));
+    return reply(status, { error: msg });
   }
 });
