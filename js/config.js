@@ -5,7 +5,7 @@
  * TRANSLATED. Reverse that and writes start failing their CHECK.
  */
 
-export const BUILD = "2026-12-10.1";
+export const BUILD = "2026-12-11.1";
 
 /* Supabase project "handpicked-curtains". The publishable key is safe to ship: every table is
  * RLS-locked to the `authenticated` role and `anon` has no policy at all. The bearer token on each
@@ -304,10 +304,15 @@ export const ADJ_STATUSES = [
  *   ISR      - Issue resolution scheduled
  *   Odd Time - an order status but outside 09:00-19:00 (the sheet's "not really scheduled" times)
  *   Others   - anything else, including an order the sheet does not carry
- * The Management Dashboard and the 07:00 management alerts count ONLY 'Order'. */
+ * The Management Dashboard and the 07:00 management alerts count ONLY 'Order'.
+ * 11 Dec 2026 (user): the flag now comes from fn_order_flag, which combines the 3D sheet, OMS (Korners), Tookan
+ * history and saved Slack reviews (table order_isr_review, view v_order_isr). New value:
+ *   Return visit - typed installation but the crew already did a visit and comes back to finish it
+ * Kill switch: update isr_engine set enabled=false restores the sheet-only flag. */
 export const ISSUE_FLAGS = [
   { value: "Order",    key: "flag.order",  tone: "ok" },
   { value: "ISR",      key: "flag.isr",    tone: "warn" },
+  { value: "Return visit", key: "flag.return", tone: "info" },
   { value: "Odd Time", key: "flag.odd",    tone: "mute" },
   { value: "Others",   key: "flag.others", tone: "bad" },
 ];

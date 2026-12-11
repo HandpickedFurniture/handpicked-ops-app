@@ -114,7 +114,7 @@ export const REPORT_PAGES = [
     /* The foot of the sheet is three subtotal rows rather than one total - Abu Dhabi, Dubai, and the
      * two together - with ISR rows left out of all three: a rework's metres are not the day's
      * production (user, 24 Sep 2026). Rows with no city count in neither. */
-    subtotals: { by: "city", groups: ["Abu Dhabi", "Dubai"], skipFlag: "ISR" },
+    subtotals: { by: "city", groups: ["Abu Dhabi", "Dubai"], skipFlag: ["ISR", "Return visit"] },
     /* `w` is a PROPORTION, not a width: on screen and on the printed sheet alike the table is laid
      * out fixed at 100% (table.plan in app.css), so every column shows at once and the sheet only
      * scrolls down - sideways only on a phone, under the table's min-width (user, 25 Sep 2026).
@@ -1273,7 +1273,8 @@ function paintTable(box, page, rows, filters, reload) {
       }).join("")}</tr>`;
     }
     const { by, groups, skipFlag } = page.subtotals;
-    const counted = rows.filter((r) => !skipFlag || r.issue_flag !== skipFlag);
+    const skipFlags = [].concat(skipFlag || []);
+    const counted = rows.filter((r) => !skipFlags.includes(r.issue_flag));
     const lead = Math.max(1, page.cols.findIndex((c) => c.total));
     const line = (label, rs, note, cls) => `<tr${cls ? ` class="${cls}"` : ""}><th colspan="${lead}" data-lead class="footlabel">${esc(label)} (${rs.length})${
       note ? ` <span class="footnote">· ${esc(note)}</span>` : ""}</th>${page.cols.slice(lead).map((c) => {
