@@ -1,0 +1,1091 @@
+/* Handpicked Operations Management.
+ *
+ * Light theme only, deliberately: Context_overview.docx says "Avoid dark mode for interfaces".
+ * color-scheme is pinned to light and prefers-color-scheme is never consulted, so a phone in dark
+ * mode still renders the intended palette.
+ *
+ * Palette is copied from pfc-order-app so the two apps read as one system.
+ * Mobile-first; the dense table layout starts at 1024px.
+ */
+:root{
+  --brand:#0f4c5c; --brand-dark:#0a3540; --accent:#e36414; --ok:#1a7f37;
+  --bg:#f2f5f7; --card:#ffffff; --line:#dde4e8; --txt:#16232a; --muted:#5f7480;
+  --danger:#c0392b; --warn:#9a5b00; --warn-bg:#fff4e0; --radius:14px;
+  --ok-bg:#eef7ef; --bad-bg:#fdecea; --info-bg:#e8f0f3; --mute-bg:#f2f5f7;
+  color-scheme: light;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--txt);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,
+    "Noto Sans Devanagari","Noto Sans Bengali",Arial,sans-serif;font-size:16px;}
+/* Devanagari and Bengali need more vertical room than Latin */
+html[lang="hi"] body,html[lang="bn"] body{line-height:1.5;}
+h1,h2,h3,h4{margin:0;}
+.hidden{display:none !important;}
+button{font-family:inherit;}
+
+/* Large-text mode for the production floor */
+body.big{font-size:18px;}
+body.big button,body.big .btn{min-height:56px;}
+body.big .cell-actions button{min-height:48px;}
+
+/* ---------------------------------------------------------------- header */
+header{background:var(--brand);color:#fff;padding:10px 14px;position:sticky;top:0;z-index:60;
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+header .logo{width:36px;height:36px;flex:none;display:flex;align-items:center;justify-content:center;}
+header .logo svg{display:block;border-radius:50%;background:#fff;}
+header .titles{flex:1;min-width:120px;}
+header .t1{font-size:16px;font-weight:700;line-height:1.1;}
+header .t2{font-size:12px;opacity:.85;}
+header select,header .hbtn{padding:7px 10px;font-size:14px;font-weight:700;
+  border:1.5px solid rgba(255,255,255,.45);border-radius:10px;background:rgba(255,255,255,.12);
+  color:#fff;cursor:pointer;}
+header select option{color:var(--txt);}
+.qbadge{background:var(--accent);color:#fff;border-radius:999px;padding:3px 9px;font-size:12px;
+  font-weight:700;}
+.qbadge.fail{background:var(--danger);}
+/* the failed badge is a button - it opens the tray of writes that never landed */
+button.qbadge{border:0;font-family:inherit;cursor:pointer;font-weight:700;}
+button.qbadge.fail:hover{filter:brightness(1.15);}
+.failedlist{display:grid;gap:6px;max-height:46vh;overflow-y:auto;}
+.failedlist .tline{align-items:flex-start;}
+.failedlist .err{font-size:12px;overflow-wrap:anywhere;}
+
+nav.tabs{display:flex;gap:2px;background:var(--brand-dark);position:sticky;top:56px;z-index:55;
+  overflow-x:auto;}
+nav.tabs a{flex:1;min-width:110px;text-align:center;padding:11px 8px;color:#cfe0e6;
+  text-decoration:none;font-size:14px;font-weight:600;white-space:nowrap;
+  border-bottom:3px solid transparent;}
+nav.tabs a.active{color:#fff;border-bottom-color:var(--accent);background:rgba(255,255,255,.06);}
+
+main{padding:12px;max-width:1600px;margin:0 auto;}
+
+/* ---------------------------------------------------------------- generic bits */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  padding:14px;margin-bottom:12px;}
+.btn{border:1.5px solid var(--line);background:var(--card);color:var(--txt);border-radius:10px;
+  padding:9px 13px;font-size:14px;font-weight:600;cursor:pointer;min-height:42px;}
+.btn:hover{border-color:var(--brand);}
+.btn.primary{background:var(--brand);color:#fff;border-color:var(--brand);}
+.btn.accent{background:var(--accent);color:#fff;border-color:var(--accent);}
+.btn.ghost{background:transparent;}
+.btn.sm{padding:5px 9px;font-size:13px;min-height:34px;}
+.btn:disabled{opacity:.5;cursor:not-allowed;}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+.spread{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;}
+label.f{display:block;font-size:12px;font-weight:700;color:var(--muted);margin:0 0 4px;
+  text-transform:uppercase;letter-spacing:.03em;}
+input[type=text],input[type=date],input[type=time],input[type=number],
+input[type=email],input[type=password],select,textarea{
+  width:100%;padding:10px 11px;border:1.5px solid var(--line);border-radius:10px;
+  font-size:15px;font-family:inherit;background:var(--card);color:var(--txt);min-height:44px;}
+textarea{min-height:74px;resize:vertical;}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--brand);outline-offset:-1px;}
+.muted{color:var(--muted);font-size:13px;}
+.err{color:var(--danger);font-size:14px;font-weight:600;}
+.grid2{display:grid;grid-template-columns:1fr;gap:10px;}
+@media(min-width:700px){.grid2{grid-template-columns:1fr 1fr;}}
+.grid3{display:grid;grid-template-columns:1fr;gap:10px;}
+@media(min-width:700px){.grid3{grid-template-columns:repeat(3,1fr);}}
+
+/* Chips. Never colour-only: every chip carries text, and status chips carry a glyph too, because a
+   red/green-only signal fails on a sunlit phone and for colour-blind installers. */
+.chip{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 9px;
+  font-size:12px;font-weight:700;border:1px solid transparent;white-space:nowrap;}
+.chip.ok{background:var(--ok-bg);color:var(--ok);border-color:#bfe0c8;}
+.chip.warn{background:var(--warn-bg);color:var(--warn);border-color:#f0d9ac;}
+.chip.bad{background:var(--bad-bg);color:var(--danger);border-color:#f2c3bd;}
+.chip.info{background:var(--info-bg);color:var(--brand);border-color:#c5d8de;}
+.chip.mute{background:var(--mute-bg);color:var(--muted);border-color:var(--line);}
+.chip.wait{background:var(--mute-bg);color:var(--muted);border-color:var(--line);}
+
+/* ---------------------------------------------------------------- filter bar
+   Deliberately loud. Filters drive every screen in this app, and a white-on-white bar was being
+   missed entirely - people scrolled a 600-row table instead of narrowing it. The summary strip wears
+   the brand teal so it reads as a control, not a heading. */
+.filterbar{background:var(--card);border:1px solid #f0d9ac;border-radius:var(--radius);
+  margin-bottom:12px;overflow:hidden;box-shadow:0 1px 4px rgba(227,100,20,.22);}
+.filterbar .fsummary{display:flex;justify-content:space-between;align-items:center;gap:8px;
+  padding:13px 15px;cursor:pointer;font-weight:800;font-size:14px;
+  background:var(--accent);color:#fff;letter-spacing:.01em;}
+.filterbar .fsummary:hover{background:#c85610;}
+.filterbar .fsummary .muted{color:rgba(255,255,255,.9);}
+.filterbar.collapsed .fsummary{border-radius:0;}
+/* a warm tint below, so the open panel still reads as one control with the orange strip */
+.filterbar .fbody{padding:0 14px 14px;border-top:1px solid #f0d9ac;background:#fdf4ec;}
+.filterbar .fbody label.f{color:#8a4a10;}
+.filterbar.collapsed .fbody{display:none;}
+.fgrid{display:grid;grid-template-columns:1fr;gap:10px;margin:12px 0;}
+@media(min-width:640px){.fgrid{grid-template-columns:1fr 1fr;}}
+@media(min-width:1024px){.fgrid{grid-template-columns:repeat(4,1fr);}}
+.bucketrow{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;}
+.bucketrow button{border:1.5px solid var(--line);background:var(--card);border-radius:10px;
+  padding:7px 11px;font-size:13px;font-weight:700;cursor:pointer;color:var(--txt);}
+.bucketrow button.on{border-color:var(--brand);background:var(--info-bg);}
+/* The date buckets keep their chip shape but are real checkboxes now, so more than one bucket can
+   be on at a time - "today and tomorrow" is one list, not two visits to the filter. */
+.bucketrow label{display:inline-flex;gap:6px;align-items:center;border:1.5px solid var(--line);
+  background:var(--card);border-radius:10px;padding:6px 11px;font-size:13px;font-weight:700;
+  cursor:pointer;color:var(--txt);}
+.bucketrow label.on{border-color:var(--brand);background:var(--info-bg);}
+.bucketrow input{width:16px;height:16px;flex:none;accent-color:var(--brand);cursor:pointer;}
+
+/* ---------------------------------------------------------------- checkbox filter lists
+   Every value filter is a list of checkboxes rather than a dropdown, so a coordinator can say
+   "Dubai and Abu Dhabi" in one pass. Long lists scroll inside a fixed box and get their own search
+   field: window ref has ~2,500 distinct values, and 2,500 rows of DOM rebuilt on every render is
+   not a filter, it is a stall. */
+/* Each filter is a button that opens its list. Eleven lists sitting open pushed the orders
+   themselves off the bottom of the screen; folded away they cost about what the old dropdowns did,
+   and multi-select survives. */
+.fchips{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0;}
+.cbf{position:relative;}
+.cbbtn{display:inline-flex;align-items:center;gap:6px;border:1.5px solid var(--line);
+  background:var(--card);color:var(--txt);border-radius:10px;padding:8px 11px;font-size:13px;
+  font-weight:600;cursor:pointer;font-family:inherit;min-height:38px;}
+.cbbtn:hover{border-color:var(--brand);}
+.cbbtn[aria-expanded="true"]{border-color:var(--brand);background:var(--info-bg);}
+.cbcaret{font-size:10px;color:var(--muted);}
+/* the count is what tells you a folded-away filter is doing something */
+.cbn:not(:empty){background:var(--brand);color:#fff;border-radius:999px;padding:1px 7px;
+  font-size:11px;font-weight:700;}
+/* FIXED, not absolute, and deliberately so.
+   .filterbar carries overflow:hidden (it is what rounds the orange strip's corners). An absolutely
+   positioned panel inside it is a descendant of that box, so the bar CLIPPED it - and the two fields
+   drawn last, Marks and Procurement requirement, open lowest and lost the most: their lists were cut
+   off entirely. Sizing the list against the window, which place() already did, could never help,
+   because the clip is upstream of the height. Out of flow entirely, no ancestor can clip it.
+   The cost is that a fixed panel does not follow the page, so filters.js closes any open one on
+   scroll. Every offset is written by place(); there is nothing to set here. */
+.cbpop{position:fixed;z-index:140;min-width:240px;max-width:320px;
+  border:1.5px solid var(--brand);border-radius:10px;background:var(--card);overflow:hidden;
+  box-shadow:0 8px 24px rgba(10,30,40,.18);}
+.cbpop[hidden]{display:none;}
+.cbpop .cbsearch{width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;
+  min-height:38px;padding:7px 10px;font-size:13px;}
+/* The cap here is only a starting point - place() in filters.js overrides it per open with the room
+   actually available, so a short list never scrolls and a long one never runs off the screen. */
+.cbopts{max-height:204px;overflow-y:auto;padding:3px;}
+.cbopts label{display:flex;gap:8px;align-items:center;padding:5px 7px;border-radius:7px;
+  font-size:13px;line-height:1.3;cursor:pointer;overflow-wrap:anywhere;}
+.cbopts label:hover{background:var(--info-bg);}
+.cbopts input{width:17px;height:17px;flex:none;accent-color:var(--brand);cursor:pointer;}
+.cbnone,.cbmore{font-size:11px;color:var(--muted);padding:6px 9px;}
+.cbmore{border-top:1px solid var(--line);background:var(--mute-bg);}
+body.big .cbopts label{font-size:15px;padding:8px;}
+body.big .cbopts input{width:21px;height:21px;}
+body.big .cbopts{max-height:276px;}
+
+/* ---------------------------------------------------------------- line review (Comments)
+   4,409 lines that coordinators have to read every one of. Everything here is in service of not
+   losing your place: the order block you are in, the lines you have already done, and the handful
+   that procurement has to act on before anything can be made. */
+.revwrap{overflow-x:auto;}
+table.rev{width:100%;border-collapse:collapse;font-size:12px;}
+table.rev th{position:sticky;top:var(--stickytop,0px);background:var(--info-bg);text-align:left;
+  padding:7px 8px;font-size:10px;text-transform:uppercase;letter-spacing:.03em;color:var(--brand);
+  border-bottom:2px solid var(--line);white-space:nowrap;z-index:5;}
+table.rev td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top;
+  max-width:230px;overflow-wrap:anywhere;}
+/* Banded BY ORDER, not by row: an order is the thing you read as one block, and a 12-window order
+   striped row by row reads as twelve unrelated things. */
+table.rev tr.ordA td{background:var(--card);}
+table.rev tr.ordB td{background:#f4f8fa;}
+table.rev tr.isread td{opacity:.62;}
+table.rev tr:hover td{background:#eef6f9;}
+table.rev tr.firstofblock td{border-top:2px solid var(--line);}
+/* Bright, and never colour alone - the cell carries the requirement as a chip too. */
+td.procreq{background:#fff3c4 !important;box-shadow:inset 3px 0 0 var(--accent);}
+tr.isread td.procreq{background:#fdf6dd !important;}
+.revmarks{display:flex;gap:4px;flex-wrap:wrap;align-items:center;}
+.revmarks button{border:1.5px solid var(--line);background:var(--card);border-radius:999px;
+  padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;color:var(--muted);
+  font-family:inherit;white-space:nowrap;}
+.revmarks button.on{border-color:var(--brand);background:var(--info-bg);color:var(--brand);}
+.revmarks button.on.done{border-color:var(--ok);background:var(--ok-bg,#e7f6ec);color:var(--ok);}
+.revmarks button:disabled{opacity:.5;cursor:not-allowed;}
+.revprogress{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:700;}
+.revprogress .bar{width:120px;height:9px;}
+body.big table.rev{font-size:14px;}
+body.big .revmarks button{font-size:13px;padding:6px 12px;}
+
+/* ---------------------------------------------------------------- order list
+   Cards on mobile, a dense sticky-header table from 1024px. */
+.olist{display:grid;gap:10px;}
+.ocard{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  overflow:hidden;border-left:5px solid var(--line);}
+.ocard.b-overdue{border-left-color:var(--danger);}
+.ocard.b-today{border-left-color:var(--accent);}
+.ocard.b-tomorrow{border-left-color:#d98324;}
+.ocard.b-day_after{border-left-color:#7fa6b3;}
+.ocard.b-this_week{border-left-color:var(--brand);}
+.ocard.b-done{border-left-color:var(--ok);}
+.ocard.b-later,.ocard.b-nodate{border-left-color:var(--line);}
+.ohead{padding:11px 13px;display:flex;gap:10px;align-items:flex-start;cursor:pointer;}
+.ohead:hover{background:#fafcfd;}
+.oid{font-weight:800;font-size:16px;}
+.ometa{flex:1;min-width:0;}
+.oname{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.osub{font-size:12px;color:var(--muted);margin-top:2px;}
+.ochips{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px;}
+.ocaret{color:var(--muted);font-size:18px;flex:none;padding-top:2px;}
+
+.progress{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;}
+.bar{width:52px;height:7px;border-radius:4px;background:var(--line);overflow:hidden;flex:none;}
+.bar > i{display:block;height:100%;background:var(--ok);}
+.bar.part > i{background:var(--accent);}
+
+table.dense{width:100%;border-collapse:collapse;font-size:13px;}
+/* --stickytop is set by the module when a bar pins above the table (see bulkBar); 0 everywhere else */
+table.dense th{position:sticky;top:var(--stickytop,0px);background:var(--info-bg);text-align:left;padding:8px 9px;
+  font-size:11px;text-transform:uppercase;letter-spacing:.03em;color:var(--brand);
+  border-bottom:2px solid var(--line);cursor:default;white-space:nowrap;z-index:5;}
+/* Only the columns that actually sort look clickable. The blanket cursor:pointer this replaces
+   promised a sort on Actions and the tick box that was never coming. */
+table.dense th[data-sort]{cursor:pointer;user-select:none;}
+table.dense th[data-sort]:hover{background:#d6e8ef;}
+table.dense th[data-sort]:focus-visible{outline:2px solid var(--brand);outline-offset:-2px;}
+/* The arrow is faint until the column is the one being sorted on - never colour alone, it is a
+   different glyph (↕ / ▲ / ▼) as well as a different weight. */
+.sarrow{font-size:9px;margin-left:3px;opacity:.35;}
+th[aria-sort="ascending"] .sarrow,th[aria-sort="descending"] .sarrow{opacity:1;}
+table.dense td{padding:8px 9px;border-bottom:1px solid var(--line);vertical-align:top;}
+table.dense tr:hover td{background:#fafcfd;}
+.scrollx{overflow-x:auto;-webkit-overflow-scrolling:touch;}
+
+/* ---------------------------------------------------------------- fit-to-width table
+   Production's list divides the container up by percentage instead of sizing to its content, so
+   every column is on screen at once. Content wraps inside its cell rather than widening it. */
+table.dense.fit{table-layout:fixed;width:100%;}
+table.dense.fit th,table.dense.fit td{padding:7px 6px;white-space:normal;overflow-wrap:anywhere;}
+table.dense.fit th{font-size:10px;letter-spacing:0;}
+/* chips are nowrap everywhere else; in here a long one has to be able to break, or its intrinsic
+   width pushes past the column and bleeds over the neighbouring cell */
+table.dense.fit .chip{max-width:100%;white-space:normal;font-size:11px;padding:2px 7px;}
+table.dense.fit th.selcol,table.dense.fit td.selcol{padding-left:4px;padding-right:2px;}
+/* the two receiving bars share one column, each still labelled - never colour alone */
+table.dense.fit .recvline{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--muted);}
+table.dense.fit .recvline + .recvline{margin-top:3px;}
+table.dense.fit .bar{width:30px;}
+table.dense.fit .progress{font-size:11px;gap:3px;}
+/* stacked via block children, NOT display:flex on the td - that drops it out of the table
+   formatting context and the colgroup widths stop applying */
+table.dense.fit .actcell .btn{display:block;width:100%;text-align:center;}
+table.dense.fit .actcell .btn + .btn{margin-top:4px;}
+table.dense.fit .dispcell{font-size:11px;}
+
+/* ---------------------------------------------------------------- bulk selection */
+th.selcol,td.selcol{width:34px;cursor:default;padding-left:11px;}
+.selcol input,.oselect{width:18px;height:18px;accent-color:var(--brand);cursor:pointer;}
+.oselect{flex:none;margin-top:3px;}
+table.dense tr.selected td{background:var(--info-bg);}
+.ocard.selected{box-shadow:inset 0 0 0 2px var(--brand);}
+/* sticky so the actions stay reachable after scrolling a long list to tick the last order */
+.selbar{position:sticky;top:0;z-index:20;display:flex;gap:8px;align-items:center;flex-wrap:wrap;
+  background:var(--brand);color:#fff;border-radius:var(--radius);padding:9px 12px;margin-bottom:10px;}
+/* display:flex above beats the UA's [hidden]{display:none}, so restate it - without this the bar
+   sits there reading "0 selected" with nothing ticked */
+.selbar[hidden]{display:none;}
+.selbar .selcount{margin-right:auto;font-size:14px;}
+/* the bar is brand-coloured, so .btn.primary's own white text would land on white - restate the
+   colour here rather than only the background */
+.selbar .btn{background:#fff;border-color:#fff;color:var(--brand);}
+.selbar .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;}
+.selbar .btn.ghost{background:transparent;border-color:rgba(255,255,255,.6);color:#fff;}
+
+/* ---------------------------------------------------------------- drawer */
+.drawer{border-top:1px solid var(--line);background:#fbfdfe;padding:12px 13px;}
+.dsec{margin-bottom:14px;}
+.dsec > h4{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--brand);
+  margin-bottom:6px;display:flex;align-items:center;gap:6px;}
+.dsec ul{margin:0;padding-left:18px;font-size:13px;}
+.dsec li{margin-bottom:3px;}
+.dnone{color:var(--muted);font-size:13px;font-style:italic;}
+.subtabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:10px;}
+.subtabs button{border:1.5px solid var(--line);background:var(--card);border-radius:999px;
+  padding:6px 12px;font-size:13px;font-weight:700;cursor:pointer;color:var(--muted);}
+.subtabs button.on{background:var(--brand);border-color:var(--brand);color:#fff;}
+
+.unit{display:flex;gap:8px;align-items:center;padding:8px;border:1px solid var(--line);
+  border-radius:10px;background:var(--card);margin-bottom:6px;flex-wrap:wrap;}
+.unit .uname{font-weight:700;font-size:13px;flex:1;min-width:110px;}
+.unit .usub{font-size:12px;color:var(--muted);}
+/* an add-on line (tie back, velcro with stitching, lining) made into this window's curtain */
+.unit .uaddon{font-size:12px;font-weight:700;color:var(--warn);margin-top:3px;}
+.addonlist{margin:6px 0 0;padding-left:18px;font-weight:500;}
+
+/* ---------------------------------------------------------------- preparation (mod-prep.js)
+   Rows you TICK rather than rows you read, so the whole row is the target - a workshop tap lands
+   somewhere near the label, not on a 17px box. */
+/* ---- the order panel's status row and split alteration counts */
+.statusrow{display:flex;gap:8px;align-items:center;}
+.statusrow select{flex:1;min-width:0;}
+
+.altsplit{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;}
+@media(max-width:640px){.altsplit{grid-template-columns:1fr;}}
+.altgrp{border:1px solid var(--line);border-radius:9px;padding:9px 10px;background:var(--bg);}
+.altgrph{display:flex;align-items:center;gap:7px;margin-bottom:7px;font-size:12.5px;}
+.altgrph .chip{margin-left:auto;}
+
+/* ---- the visit calculator
+   Every line shows its own working - count, rate, and what the two make - because a total nobody
+   can check is a total nobody argues with, and these are the numbers a client queries. */
+.calcbox{margin-top:14px;border:1px solid var(--brand);border-radius:11px;padding:11px 12px;
+  background:var(--card);}
+.calcbox > h4{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--brand);
+  margin:0 0 9px;}
+.calcrow{display:grid;grid-template-columns:1fr 78px auto 92px;gap:8px;align-items:center;
+  padding:5px 0;border-bottom:1px solid var(--line);}
+.calcrow .f{margin:0;}
+.calcrow > b{text-align:right;font-variant-numeric:tabular-nums;}
+.calcrow .muted{font-size:11.5px;white-space:nowrap;}
+
+.calcsec{padding:7px 0;border-bottom:1px solid var(--line);}
+.calcsech{display:flex;align-items:center;font-size:11px;text-transform:uppercase;
+  letter-spacing:.03em;color:var(--muted);margin-bottom:5px;}
+.calcsech > b{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--fg);
+  text-transform:none;letter-spacing:0;font-size:12.5px;}
+.rwrow{display:grid;grid-template-columns:1fr 96px 54px 74px 92px;gap:6px;align-items:center;
+  padding:4px 5px;border-radius:7px;font-size:12.5px;}
+.rwrow.on{background:var(--info-bg);}
+.rwrow > b{text-align:right;font-variant-numeric:tabular-nums;}
+.rwname{display:flex;gap:6px;align-items:center;min-width:0;cursor:pointer;}
+.rwname > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+@media(max-width:640px){
+  .calcrow{grid-template-columns:1fr 66px 84px;}
+  .calcrow .muted{grid-column:2/4;font-size:11px;}
+  .rwrow{grid-template-columns:1fr 84px;row-gap:4px;}
+  .rwrow > b{grid-column:2;}
+}
+
+.calctotal{display:flex;gap:8px;align-items:center;padding-top:10px;flex-wrap:wrap;}
+.calctotal .f{margin:0;font-size:13px;color:var(--fg);font-weight:700;}
+.calctotal input{width:120px;font-weight:700;font-variant-numeric:tabular-nums;}
+.summarybox{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;
+  white-space:pre;overflow-wrap:normal;overflow-x:auto;}
+
+/* The two switches on the visit-or-charge sheet. They read as section headings rather than as
+   ordinary tick boxes, because that is what they are - each one decides whether a whole block of
+   the form gets written at all. Big hit area: this is tapped on a phone with one thumb. */
+.wtoggle{display:flex;align-items:center;gap:9px;margin-top:14px;padding:10px 11px;
+  border:1px solid var(--line);border-radius:9px;background:var(--bg);cursor:pointer;
+  font-size:13px;}
+.wtoggle:has(input:checked){border-color:var(--brand);background:var(--info-bg);}
+.wtoggle:has(input:disabled){opacity:.6;cursor:default;}
+.wtoggle input{width:17px;height:17px;flex:none;}
+.wtoggle .muted{margin-left:auto;font-size:12px;}
+
+.unitpick{display:grid;gap:5px;margin-bottom:11px;}
+.unitrow{display:flex;gap:9px;align-items:center;padding:9px 10px;border:1px solid var(--line);
+  border-radius:10px;background:var(--card);cursor:pointer;min-height:46px;}
+.unitrow:hover{border-color:var(--brand);}
+.unitrow input{width:20px;height:20px;flex:none;accent-color:var(--brand);cursor:pointer;}
+.unitrow .uname{font-weight:700;font-size:13px;flex:1;min-width:110px;
+  display:flex;flex-direction:column;gap:1px;}
+.unitrow .usub{font-size:12px;color:var(--muted);font-weight:500;}
+/* already placed, or already received - faded back so what is LEFT is what stands out */
+.unitrow.placed{background:var(--ok-bg);border-color:var(--ok);}
+.unitrow.on{border-color:var(--brand);background:var(--info-bg);box-shadow:inset 3px 0 0 var(--brand);}
+.stackform{border:1px dashed var(--brand);border-radius:11px;padding:11px;background:var(--card);}
+
+/* ---------------------------------------------------------------- Chotu (mod-chotu.js)
+   One big target in the middle, because the whole point is that it is usable by somebody holding a
+   folded curtain in the other hand. Answers appear on screen as well as being spoken - a workshop is
+   loud, and a spoken-only answer is no answer at all. */
+.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+  clip:rect(0 0 0 0);white-space:nowrap;border:0;}
+
+.chotu{display:flex;flex-direction:column;gap:12px;}
+.chotuhead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;
+  flex-wrap:wrap;}
+.chotuhead b{font-size:17px;}
+.chotulog{display:grid;gap:7px;max-height:34vh;overflow-y:auto;padding:2px;}
+.chotulog:empty{display:none;}
+.chotumsg{border-radius:13px;padding:9px 12px;font-size:14px;line-height:1.45;max-width:88%;}
+.chotumsg.me{background:var(--brand);color:#fff;justify-self:end;font-weight:600;}
+.chotumsg.it{background:var(--card);border:1px solid var(--line);justify-self:start;}
+
+.chotumid{display:flex;justify-content:center;padding:6px 0 2px;}
+.chotucircle{width:172px;height:172px;border-radius:50%;border:3px solid var(--brand);
+  background:var(--card);color:var(--brand);cursor:pointer;font-family:inherit;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;
+  box-shadow:0 3px 16px rgba(15,76,92,.16);transition:transform .12s ease,background .12s ease;}
+.chotucircle:hover{transform:scale(1.02);}
+.chotucircle:disabled{opacity:.5;cursor:not-allowed;}
+.chotuicon{font-size:47px;line-height:1;}
+.chotustate{font-size:13px;font-weight:700;padding:0 12px;text-align:center;}
+/* listening: the ring pulses, so it is obvious across a workshop that the mic is live */
+.chotucircle.on{background:var(--accent);border-color:var(--accent);color:#fff;
+  animation:chotupulse 1.3s ease-in-out infinite;}
+.chotucircle.busy{background:var(--info-bg);}
+@keyframes chotupulse{
+  0%,100%{box-shadow:0 0 0 0 rgba(227,100,20,.45);}
+  50%    {box-shadow:0 0 0 17px rgba(227,100,20,0);}
+}
+@media(prefers-reduced-motion:reduce){.chotucircle.on{animation:none;}}
+
+.chotutype{display:flex;gap:8px;}
+.chotutype input{flex:1;}
+.card.chotucard.blocked{border-color:var(--accent);}
+table.chotufields{width:100%;border-collapse:collapse;font-size:14px;}
+table.chotufields th{text-align:left;vertical-align:top;color:var(--muted);font-weight:600;
+  padding:5px 10px 5px 0;white-space:nowrap;width:1%;}
+table.chotufields td{padding:5px 0;font-weight:700;overflow-wrap:anywhere;}
+
+/* ---------------------------------------------------------------- voice */
+.mic{border:1.5px solid var(--line);background:var(--card);border-radius:10px;width:44px;
+  height:44px;font-size:18px;cursor:pointer;flex:none;color:var(--brand);}
+.mic.on{background:var(--accent);border-color:var(--accent);color:#fff;}
+.mic:disabled{opacity:.4;cursor:not-allowed;}
+.withmic{display:flex;gap:8px;align-items:flex-start;}
+.withmic > :first-child{flex:1;}
+
+/* ---------------------------------------------------------------- dashboard */
+/* auto-fit rather than a fixed count, so adding a date bucket never silently breaks the row */
+.tiles{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:12px;}
+@media(min-width:700px){.tiles{grid-template-columns:repeat(4,1fr);}}
+@media(min-width:1024px){.tiles{grid-template-columns:repeat(8,1fr);}}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:11px;
+  cursor:pointer;text-align:left;border-top:4px solid var(--line);}
+.tile.on{outline:2px solid var(--brand);}
+.tile .tn{font-size:24px;font-weight:800;line-height:1;}
+.tile .tl{font-size:12px;color:var(--muted);margin-top:4px;font-weight:600;}
+.tile.b-overdue{border-top-color:var(--danger);background:var(--bad-bg);}
+.tile.b-today{border-top-color:var(--accent);background:var(--warn-bg);}
+.tile.b-tomorrow{border-top-color:#d98324;background:var(--warn-bg);}
+.tile.b-day_after{border-top-color:#7fa6b3;background:var(--info-bg);}
+.tile.b-this_week{border-top-color:var(--brand);background:var(--info-bg);}
+.tile.b-done{border-top-color:var(--ok);background:var(--ok-bg);}
+
+/* ---------------------------------------------------------------- charts
+   Inline SVG, no library. Bars carry a text label and a value, so the chart is readable without
+   relying on colour alone. */
+.chartwrap{display:grid;grid-template-columns:1fr;gap:12px;}
+@media(min-width:900px){.chartwrap{grid-template-columns:1fr 1fr;}}
+.chart{width:100%;height:auto;overflow:visible;}
+.chart .track{fill:var(--mute-bg);}
+.chart .lbl{font-size:11px;fill:var(--muted);}
+.chart .val{font-size:11px;font-weight:700;fill:var(--txt);}
+.stat{display:flex;flex-direction:column;gap:2px;}
+.stat .sn{font-size:20px;font-weight:800;}
+.stat .sl{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em;}
+.statrow{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;}
+@media(min-width:700px){.statrow{grid-template-columns:repeat(5,1fr);}}
+
+/* ---------------------------------------------------------------- overlays */
+#loading{position:fixed;inset:0;background:rgba(255,255,255,.85);display:none;
+  align-items:center;justify-content:center;z-index:200;flex-direction:column;gap:10px;
+  font-weight:700;color:var(--brand);}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:22px;background:var(--txt);
+  color:#fff;padding:11px 17px;border-radius:11px;font-size:14px;z-index:300;max-width:90vw;
+  box-shadow:0 6px 20px rgba(0,0,0,.25);}
+.toast.ok{background:var(--ok);}
+.toast.bad{background:var(--danger);}
+.modal{position:fixed;inset:0;background:rgba(10,30,40,.45);display:flex;align-items:flex-end;
+  justify-content:center;z-index:250;}
+@media(min-width:700px){.modal{align-items:center;}}
+.modal .sheet{background:var(--card);border-radius:16px 16px 0 0;padding:16px;width:100%;
+  max-width:620px;max-height:92vh;overflow-y:auto;}
+@media(min-width:700px){.modal .sheet{border-radius:16px;}}
+
+.banner{border-radius:10px;padding:9px 12px;font-size:13px;font-weight:600;margin-bottom:10px;}
+.banner.warn{background:var(--warn-bg);color:var(--warn);border:1px solid #f0d9ac;}
+.banner.bad{background:var(--bad-bg);color:var(--danger);border:1px solid #f2c3bd;}
+.banner.info{background:var(--info-bg);color:var(--brand);border:1px solid #c5d8de;}
+
+/* ---------------------------------------------------------------- photos */
+.photostrip{margin-top:8px;}
+.photostrip label.btn{display:inline-flex;align-items:center;gap:6px;cursor:pointer;}
+.thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;}
+.thumb{width:52px;height:52px;border:1.5px solid var(--line);border-radius:9px;background:var(--mute-bg);
+  font-size:20px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;
+  overflow:hidden;}
+.thumb img{width:100%;height:100%;object-fit:cover;display:block;}
+.thumb:hover{border-color:var(--brand);}
+.thumb.gone{opacity:.45;border-style:dashed;}
+
+/* ---------------------------------------------------------------- inventory item picture
+   The tile on each stock row: the picture when there is one, the way to add one when there is not. */
+.itemthumb{position:relative;flex:none;width:64px;height:64px;border-radius:10px;overflow:hidden;
+  border:1.5px solid var(--line);background:var(--mute-bg);cursor:pointer;display:flex;
+  align-items:center;justify-content:center;}
+.itemthumb img{width:100%;height:100%;object-fit:cover;display:block;}
+.itemthumb .ph{font-size:24px;color:var(--muted);}
+.itemthumb.empty{border-style:dashed;}
+.itemthumb:hover{border-color:var(--brand);}
+.itemthumb.busy{opacity:.5;pointer-events:none;}
+.itemthumb .badge{position:absolute;right:2px;bottom:2px;width:19px;height:19px;border-radius:50%;
+  background:var(--brand);color:#fff;font-size:12px;font-weight:700;line-height:19px;
+  text-align:center;border:1.5px solid var(--card);}
+body.big .itemthumb{width:84px;height:84px;}
+.lightbox img{width:100%;height:auto;border-radius:11px;background:var(--mute-bg);}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;}
+
+.pgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;}
+@media(min-width:700px){.pgrid{grid-template-columns:repeat(4,1fr);}}
+@media(min-width:1200px){.pgrid{grid-template-columns:repeat(6,1fr);}}
+.pcard{background:var(--card);border:1px solid var(--line);border-radius:11px;overflow:hidden;
+  cursor:pointer;text-align:left;padding:0;}
+.pcard .pimg{width:100%;aspect-ratio:4/3;background:var(--mute-bg);display:flex;
+  align-items:center;justify-content:center;font-size:26px;color:var(--muted);}
+.pcard .pmeta{padding:7px 9px;font-size:11px;line-height:1.35;}
+.pcard.gone{opacity:.55;border-style:dashed;}
+
+/* ---------------------------------------------------------------- transfers / inventory */
+.tline{display:grid;grid-template-columns:1fr auto auto auto;gap:8px;align-items:center;
+  padding:8px;border:1px solid var(--line);border-radius:10px;margin-bottom:6px;background:var(--card);}
+@media(max-width:640px){.tline{grid-template-columns:1fr 1fr;}}
+.qty{width:82px;text-align:right;}
+.memgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;}
+@media(min-width:700px){.memgrid{grid-template-columns:repeat(3,1fr);}}
+.statebtns{display:flex;gap:4px;flex-wrap:wrap;}
+
+/* A failed quality check after stitching. Red, but never red ALONE - every one of these also carries
+   a "Quality check failed" chip and the stated reason, so it reads on a sunlit phone and for a
+   colour-blind coordinator. */
+.qcfail{background:var(--bad-bg) !important;}
+.ocard.qcfail{border-left-color:var(--danger) !important;
+  box-shadow:inset 0 0 0 1px rgba(192,57,43,.35);}
+tr.qcfail td{background:var(--bad-bg);}
+tr.qcfail:hover td{background:#fbdfdb;}
+.unit.qcfail{border-color:var(--danger);}
+
+/* ---------------------------------------------------------------- home */
+.hero{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;
+  flex-wrap:wrap;margin-bottom:12px;}
+.hero h2{font-size:20px;}
+.tilegrid{display:grid;grid-template-columns:1fr;gap:8px;}
+@media(min-width:640px){.tilegrid{grid-template-columns:1fr 1fr;}}
+@media(min-width:1024px){.tilegrid{grid-template-columns:repeat(3,1fr);}}
+.ltile{display:flex;gap:10px;align-items:center;padding:11px 12px;border:1px solid var(--line);
+  border-radius:11px;background:var(--card);text-decoration:none;color:var(--txt);}
+.ltile:hover{border-color:var(--brand);background:var(--info-bg);}
+.ltile.dead{opacity:.5;border-style:dashed;cursor:default;}
+.ltile.dead:hover{border-color:var(--line);background:var(--card);}
+.lico{font-size:19px;flex:none;width:24px;text-align:center;}
+.ltxt{display:flex;flex-direction:column;gap:1px;min-width:0;font-size:14px;}
+.ltxt .muted{font-size:12px;}
+/* ---------------------------------------------------------------- launcher (mod-menu.js)
+   The first screen after signing in, and the only one deliberately built for a glance and a thumb:
+   two columns at most, so a target is never smaller than a workshop glove, and numbered so the
+   docked keyboard on the workshop tablet can pick one without aiming. */
+.menugrid{display:grid;grid-template-columns:1fr;gap:10px;}
+@media(min-width:700px){.menugrid{grid-template-columns:1fr 1fr;}}
+.mtile{display:flex;gap:13px;align-items:center;padding:17px 16px;border:1.5px solid var(--line);
+  border-radius:14px;background:var(--card);text-decoration:none;color:var(--txt);min-height:74px;
+  box-shadow:0 1px 3px rgba(10,30,40,.07);}
+.mtile:hover,.mtile:focus-visible{border-color:var(--brand);background:var(--info-bg);}
+.mnum{flex:none;width:26px;height:26px;border-radius:999px;background:var(--mute-bg);
+  color:var(--muted);font-size:12px;font-weight:800;display:flex;align-items:center;
+  justify-content:center;}
+.mico{font-size:27px;flex:none;width:34px;text-align:center;}
+.mtxt{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:17px;font-weight:700;}
+.mtxt .muted{font-size:12.5px;font-weight:500;line-height:1.35;}
+
+.attn{display:inline-flex;gap:6px;align-items:baseline;padding:7px 12px;border-radius:999px;
+  text-decoration:none;font-size:13px;font-weight:700;border:1px solid transparent;}
+.attn b{font-size:16px;}
+.attn.bad{background:var(--bad-bg);color:var(--danger);border-color:#f2c3bd;}
+.attn.warn{background:var(--warn-bg);color:var(--warn);border-color:#f0d9ac;}
+
+/* ---------------------------------------------------------------- sync stamp */
+.syncstamp{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;
+  padding:3px 9px;border-radius:999px;white-space:nowrap;}
+.syncstamp.ok{background:var(--ok-bg);color:var(--ok);}
+.syncstamp.warn{background:var(--warn-bg);color:var(--warn);}
+.syncstamp.bad{background:var(--bad-bg);color:var(--danger);}
+.sectionbar{display:flex;justify-content:space-between;align-items:center;gap:10px;
+  flex-wrap:wrap;margin-bottom:10px;}
+
+/* ---------------------------------------------------------------- schedule question box
+   A transcript rather than a single answer field, because the useful pattern is a follow-up:
+   "what is wrong" then "why is 70890 there". Answers are left-aligned and plain - they are facts
+   read out of the run, and dressing them up as a chat personality would oversell them. */
+.askbox{margin-top:10px;}
+.asklog{display:grid;gap:7px;max-height:260px;overflow-y:auto;margin-bottom:9px;}
+.asklog:empty{display:none;}
+.askmsg{border-radius:10px;padding:8px 11px;font-size:13px;line-height:1.45;}
+.askmsg.me{background:var(--brand);color:#fff;justify-self:end;max-width:85%;font-weight:600;}
+.askmsg.bot{background:var(--info-bg);border:1px solid var(--line);}
+.askmsg.bot b{display:block;margin-bottom:3px;color:var(--brand);}
+.askmsg.bot div{overflow-wrap:anywhere;}
+.askquick{gap:6px;flex-wrap:wrap;margin-top:8px;}
+/* .withmic makes its own first child flex:1, but is itself a content-sized item of the row around
+   it - so the question field came out 197px inside a 657px card. min-width:0 lets it shrink below
+   the input's intrinsic width instead of forcing the Ask button off the end on a phone. */
+.askbox .withmic{flex:1;min-width:0;}
+.askbox .withmic > :first-child{width:100%;}
+body.big .askmsg{font-size:15px;}
+
+/* ---------------------------------------------------------------- kit to order ahead
+   Bend rail, motors and scaffolding, with the order numbers rather than just a count - the only
+   question anyone asks of these is "which ones do I go and check". */
+.kitbar{display:grid;gap:7px;padding:10px 12px;border-left:4px solid var(--accent);}
+.kitrow{display:flex;gap:9px;align-items:baseline;flex-wrap:wrap;}
+.kitname{flex:none;}
+.kitids{display:flex;gap:7px;flex-wrap:wrap;font-size:12px;}
+.kitids a{color:var(--brand);font-weight:700;text-decoration:none;}
+.kitids a:hover{text-decoration:underline;}
+.ochips.kitline{gap:5px;}
+
+/* ---------------------------------------------------------------- totals strip */
+.totalsbar{display:flex;gap:6px;flex-wrap:wrap;padding:10px 12px;}
+.tot{display:flex;flex-direction:column;align-items:center;min-width:74px;flex:1;
+  padding:6px 8px;border-radius:9px;background:var(--info-bg);}
+.tot b{font-size:17px;line-height:1.1;}
+.tot span{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.02em;
+  text-align:center;margin-top:2px;}
+.dispstate{margin-top:3px;}
+/* tailor name with its state written underneath, in the production table's dispatch column */
+.dispcell{padding:3px 0;line-height:1.35;}
+.dispcell + .dispcell{border-top:1px dashed var(--line);margin-top:3px;}
+.dispcell b{font-size:12px;text-transform:capitalize;}
+
+/* ---------------------------------------------------------------- documents */
+.docs{display:flex;flex-direction:column;gap:6px;}
+.docrow{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);
+  border-radius:10px;background:var(--card);}
+.docrow .dico{font-size:18px;flex:none;}
+.docrow .dmeta{flex:1;display:flex;flex-direction:column;gap:1px;min-width:0;font-size:13px;}
+.docrow .dmeta .muted{font-size:11px;}
+table.dense th.wide, table.dense td.wide{max-width:260px;white-space:normal;}
+table.dense tfoot th{position:sticky;bottom:0;background:var(--info-bg);border-top:2px solid var(--line);
+  font-size:12px;color:var(--brand);}
+
+/* a cell whose write has not been acknowledged yet */
+.pending{position:relative;}
+.pending::after{content:"";position:absolute;top:2px;right:2px;width:7px;height:7px;
+  border-radius:50%;background:var(--accent);}
+
+/* ---------------------------------------------------------------- schedule
+ * The board scrolls horizontally, one column per team. Cards are tinted by the TEAM's utilisation
+ * band, not by anything about the order itself, so a coordinator can see an overloaded column at a
+ * glance without reading a number. Emaar orders override that tint - a wrongly crewed Emaar job is
+ * a bigger problem than an unevenly loaded day.
+ *
+ * Never colour-only: every tint is paired with a percentage, a chip or a glyph, per the rule the
+ * rest of this stylesheet follows. */
+.schhead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+.schdate{display:flex;align-items:center;gap:10px;}
+.schdateinner{text-align:center;}
+.schdatelabel{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;}
+.schdatebig{font-size:24px;font-weight:700;color:var(--brand);line-height:1.15;}
+.schdateinner input[type=date]{margin-top:4px;font-size:12px;padding:3px 6px;}
+.schver{display:flex;align-items:center;gap:8px;}
+
+.schbtns{flex-wrap:wrap;gap:8px;align-items:center;}
+.spacer{flex:1;}
+.btn.schbig{font-size:16px;padding:12px 22px;min-height:48px;font-weight:700;
+  box-shadow:0 2px 0 var(--brand-dark);}
+.schinstr{margin-top:10px;}
+.schinstr textarea{width:100%;}
+.sm{font-size:11px;}
+.warnbit{color:var(--warn);}
+.schsuggest{background:var(--info-bg);border-left:3px solid var(--brand);padding:8px 10px;
+  border-radius:6px;margin:6px 0 12px;}
+.rchk{display:flex;justify-content:center;}
+
+.schfloatcard{margin-top:12px;}
+.schfloat{display:flex;gap:8px;overflow-x:auto;padding:8px 2px 2px;min-height:56px;align-items:flex-start;}
+.schfloat .schcard{flex:0 0 200px;}
+
+.schboard{display:flex;gap:12px;overflow-x:auto;padding:12px 2px 8px;align-items:flex-start;}
+.schcol{flex:0 0 250px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  display:flex;flex-direction:column;overflow:hidden;}
+.schcolhead{padding:10px;border-bottom:1px solid var(--line);background:var(--mute-bg);}
+.schcolmeta{margin-top:6px;}
+.schmembers{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;min-height:26px;}
+/* Where this team's day actually is. Directly under the names, because "who" and "where" are read
+   together when a van is being loaded. */
+.schcity{margin-top:5px;}
+.schcitytag{display:inline-block;font-size:12px;font-weight:800;letter-spacing:.01em;
+  background:var(--info-bg);color:var(--brand);border:1px solid #c5d8de;border-radius:999px;
+  padding:2px 9px;}
+/* both emirates in one day is a 90-minute drive somebody should see before the van leaves */
+.schcitytag.split{background:var(--bad-bg);color:var(--danger);border-color:#f3c2bc;}
+
+/* ---------------------------------------------------------------- schedule summary
+   What the run contains and why it came out this way. An optimiser nobody can interrogate is one
+   nobody trusts - the reaction to a board that looks wrong is to drag things about instead of
+   asking what it was solving for. */
+.schsummary .sumgrid{display:grid;gap:8px;grid-template-columns:repeat(3,1fr);}
+@media(min-width:640px){.schsummary .sumgrid{grid-template-columns:repeat(5,1fr);}}
+@media(min-width:1024px){.schsummary .sumgrid{grid-template-columns:repeat(9,1fr);}}
+.schsummary .sumgrid > div{display:flex;flex-direction:column;gap:1px;padding:7px 9px;
+  background:var(--mute-bg);border-radius:9px;}
+.schsummary .sumgrid b{font-size:17px;line-height:1.15;}
+.schsummary .sumgrid span{font-size:11px;color:var(--muted);}
+.schsummary .sumwhy{margin-top:10px;padding:9px 11px;border-left:3px solid var(--brand);
+  background:var(--info-bg);border-radius:0 9px 9px 0;font-size:13px;line-height:1.5;}
+.schsummary .sumwhy b{display:block;margin-bottom:2px;color:var(--brand);}
+.schmem{display:inline-flex;align-items:center;gap:3px;font-size:12px;background:var(--card);
+  border:1px solid var(--line);border-radius:12px;padding:2px 8px 2px 4px;}
+.schstops{padding:8px;display:flex;flex-direction:column;gap:2px;min-height:70px;}
+
+.grip{cursor:grab;color:var(--muted);font-style:normal;font-size:13px;line-height:1;
+  padding:2px 3px;touch-action:none;flex:none;}
+.grip:active{cursor:grabbing;}
+
+.schcard{border:1px solid var(--line);border-left:4px solid var(--muted);border-radius:10px;
+  background:var(--card);padding:7px 8px;font-size:12px;}
+.schcardtop{display:flex;align-items:center;gap:5px;}
+.schtime{font-weight:700;font-size:13px;color:var(--brand);}
+.schlate{font-size:11px;font-weight:700;color:var(--danger);}
+.schtag{margin-left:auto;}
+.schmenu{border:0;background:none;cursor:pointer;font-size:15px;line-height:1;color:var(--muted);
+  padding:0 2px;min-height:24px;}
+.schoid{font-weight:600;margin-top:2px;word-break:break-word;}
+.schsub{font-size:11px;}
+.schbits{display:flex;flex-wrap:wrap;gap:5px;margin-top:4px;font-size:11px;color:var(--txt);}
+.schfoot{display:flex;align-items:center;gap:5px;margin-top:5px;flex-wrap:wrap;}
+.schetabtn{border:1px solid var(--line);background:var(--mute-bg);border-radius:8px;cursor:pointer;
+  font-size:11px;padding:2px 6px;min-height:26px;}
+.schtravel{font-size:10px;color:var(--muted);text-align:center;padding:2px 0;}
+
+/* team utilisation -> card tint. Paired with the % chip in the column head. */
+.schcol.b-under     .schcard{background:#dff0e2;border-left-color:#1a7f37;}
+.schcol.b-optimum   .schcard{background:#f2faf3;border-left-color:#5cb85c;}
+.schcol.b-stretched .schcard{background:#fdeef0;border-left-color:#e08a97;}
+.schcol.b-over      .schcard{background:#fbdbdb;border-left-color:var(--danger);}
+/* Emaar must beat the band tint above, which is `.schcol.b-x .schcard` at 0-3-0. A bare
+ * `.schcard.emaar` is 0-2-0 and silently loses, painting Emaar jobs the same green as the rest. */
+.schboard .schcard.emaar, .schfloat .schcard.emaar{background:#fff4e0;border-left-color:var(--accent);}
+.schcard.late-warn{box-shadow:inset 0 0 0 1px var(--warn);}
+.schcard.late-bad{box-shadow:inset 0 0 0 2px var(--danger);}
+
+/* drag feedback */
+.dragghost{position:fixed;z-index:80;pointer-events:none;opacity:.92;
+  box-shadow:0 8px 20px rgba(0,0,0,.22);transform:rotate(1.5deg);}
+.dragsrc{opacity:.35;}
+.dropline{height:3px;border-radius:2px;background:var(--accent);margin:2px 0;}
+
+@media (max-width:700px){
+  .schcol{flex:0 0 82vw;}
+  .schfloat .schcard{flex:0 0 74vw;}
+  .schdatebig{font-size:20px;}
+}
+
+/* ---------------------------------------------------------------- finance (mod-finance.js)
+   A wide grid on a desktop, which is where the accounts team actually sit - so this is the one
+   screen in the app that scrolls sideways rather than reflowing to a phone. The alternative was
+   hiding columns, and a finance grid that hides a column is a finance grid nobody trusts. */
+.finfilters .fgrid{display:grid;gap:9px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));}
+.finactions{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;}
+.fintotals{display:flex;gap:6px;flex-wrap:wrap;}
+
+.fintablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:11px;background:var(--card);}
+.fintable{border-collapse:collapse;width:100%;font-size:12.5px;white-space:nowrap;}
+.fintable th,.fintable td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;
+  vertical-align:middle;}
+.fintable thead th{position:sticky;top:0;z-index:2;background:var(--card);font-size:11px;
+  text-transform:uppercase;letter-spacing:.03em;color:var(--muted);border-bottom:2px solid var(--line);}
+.fintable th.sortable{cursor:pointer;user-select:none;}
+.fintable th.sortable:hover{color:var(--brand);}
+.fintable td.tick,.fintable th.tick{width:28px;}
+.fintable td.oid{font-weight:700;font-variant-numeric:tabular-nums;}
+.fintable td.ro{font-variant-numeric:tabular-nums;color:var(--muted);}
+.fintable td.wide{white-space:normal;max-width:300px;min-width:180px;}
+.fintable td.rv{white-space:normal;max-width:260px;}
+
+/* The amount cell carries three things now - the editable figure, where it came from, and what the
+   rate card would say - so it is the one cell allowed to be two lines tall. min-width stops the
+   System calculated chip from squeezing the input down to nothing. */
+.fintable td.amt{white-space:normal;min-width:132px;}
+.fintable td.amt .chip{margin-top:3px;}
+.amthint{font-size:11px;margin-top:2px;}
+
+/* Never-credit lines are faded rather than hidden: the accountant still has to see that the tie-back
+   is on the order, they just must never bill for it. */
+.finrow.nocredit{opacity:.55;background:var(--line);}
+.finrow.nocredit td.oid{opacity:.8;}
+
+/* Bright, deliberately. A review flag that blends in is a review flag nobody actions - and every
+   one of these is a line where the money is probably wrong. */
+.finrow.review{background:#fff4d6;box-shadow:inset 4px 0 0 var(--danger);}
+.finrow.review.nocredit{background:#f2ece0;}
+
+.fincell{width:100%;min-width:74px;padding:3px 5px;font-size:12.5px;border:1px solid transparent;
+  border-radius:5px;background:transparent;color:inherit;font-family:inherit;}
+.fincell:hover:not(:disabled){border-color:var(--line);}
+.fincell:focus{border-color:var(--brand);background:var(--card);outline:none;}
+.fincell:disabled{color:var(--muted);}
+.fincell.saved{border-color:var(--ok);}
+.fincell.bad{border-color:var(--danger);}
+
+.linkish{border:none;background:none;color:var(--brand);cursor:pointer;font-size:13px;padding:0 2px;}
+
+/* The full 93-column PO row, only for the line somebody opened. */
+.finpo > td{background:var(--info-bg);white-space:normal;}
+.pogrid{display:grid;gap:4px 14px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));
+  padding:4px 2px;}
+.pokv{display:flex;gap:6px;font-size:12px;}
+.pokv b{color:var(--muted);font-weight:600;flex:none;}
+.pokv span{word-break:break-word;}
+
+/* The alteration pair inside the calculator: two small counts that make one curtain total, kept on
+   one line so the "1 layer / 2 layer" relationship is visible rather than implied. */
+.calcalt{grid-template-columns:1fr auto auto 92px;}
+.altpair{display:flex;gap:8px;}
+.altpair label{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);}
+.altpair input{width:54px;}
+@media(max-width:640px){.calcalt{grid-template-columns:1fr auto;}
+  .altpair{grid-column:1/3;}}
+
+/* A window with no priceable line on the order is still offered - it can still have been reworked -
+   but it starts with no width and says why, so a zero amount is explained rather than mysterious. */
+.rwrow.nowidth > b{color:var(--muted);}
+.rwname i{font-size:10.5px;font-style:normal;white-space:nowrap;}
+
+/* The one comment box: built from the calculation, edited or dictated, copied, saved, and used as
+   the charge's reason. It sits directly under the calculator because that is where it comes from. */
+.commentbox{margin-top:14px;}
+.commentbox .spread{margin-bottom:5px;}
+
+/* The cause on an adjustment: a dropdown in the grid, because the person on site picks it in the
+   moment and finance is the one who later has to explain the bill. */
+.fintable td.rsn{white-space:normal;min-width:150px;}
+.fintable td.rsn select.fincell{min-height:30px;}
+.fintable td.rsn .chip{margin-top:3px;}
+
+/* ---- the charge tick boxes in the calculator
+   Same row shape as the rework list so the two read as one kind of thing. The quantity box is
+   hidden until the row is ticked: a flat charge never needs one, and an always-visible box on ten
+   rows is ten invitations to type a number that changes nothing. */
+.chrow{display:grid;grid-template-columns:1fr auto 76px 92px;gap:6px;align-items:center;
+  padding:4px 5px;border-radius:7px;font-size:12.5px;}
+.chrow.on{background:var(--info-bg);}
+.chrow > b{text-align:right;font-variant-numeric:tabular-nums;}
+.chname{display:flex;gap:6px;align-items:center;min-width:0;cursor:pointer;}
+.chname > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.chhint{font-size:11px;white-space:nowrap;}
+@media(max-width:640px){
+  .chrow{grid-template-columns:1fr 76px 84px;}
+  .chhint{grid-column:1/4;}
+}
+
+/* ---- why, several at once */
+.rsnbox{margin-top:14px;}
+.rsngrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:2px 10px;}
+.rsnpick{display:flex;gap:7px;align-items:center;padding:5px 4px;font-size:13px;cursor:pointer;}
+.rsnpick input{width:16px;height:16px;flex:none;}
+
+/* the Finance cell: what is picked, and a click to change it */
+.rsnbtn{border:1px solid transparent;background:none;padding:3px 4px;border-radius:6px;
+  cursor:pointer;text-align:left;font:inherit;display:flex;gap:3px;flex-wrap:wrap;width:100%;}
+.rsnbtn:hover:not(:disabled){border-color:var(--line);}
+.rsnbtn:disabled{cursor:default;}
+
+/* ---------------------------------------------------------------- reports (18 Sep 2026)
+   Numeric columns right-align so the heat-shaded figures line up; the shading itself is inline
+   (see heatStyle in mod-reports.js) because it depends on the column's maximum in the filtered set.
+   Sub-rows are the per-city split under a date; the group rows in the order-value table are
+   headings, not data. */
+table.dense.report th.num,table.dense.report td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;}
+table.dense.report tfoot th{position:static;background:var(--mute-bg);color:var(--ink);text-transform:none;
+  font-size:12px;border-top:2px solid var(--line);}
+table.dense.report tr.sub td{padding-top:3px;padding-bottom:3px;font-size:12px;border-bottom:1px dashed var(--line);}
+table.dense.report tr.grp td{background:var(--info-bg);color:var(--brand);font-size:11px;text-transform:uppercase;
+  letter-spacing:.03em;font-weight:700;padding:5px 9px;}
+table.dense.report tr.today td{background:var(--warn-bg);}
+.cardhead{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;padding:12px 12px 8px;border-bottom:1px solid var(--line);}
+.cardhead h3{margin:0;}
+.cardhead .muted{font-size:12px;}
+.wapreview{display:grid;gap:10px;margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));}
+pre.wa{white-space:pre-wrap;font:13px/1.4 -apple-system,"Segoe UI",Roboto,sans-serif;background:#e7f6ec;
+  border-radius:12px;padding:10px 12px;margin:0;overflow-wrap:anywhere;}
+
+/* WhatsApp senders on the Roles screen */
+.waline.revoked > div:first-child{opacity:.55;}
+.wacaps{display:flex;flex-wrap:wrap;gap:4px 10px;}
+.wacap{display:inline-flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap;}
+
+/* Planning's stage tick boxes: empty = to be marked by hand on the printed sheet, ticked = the
+   database already knows (fabric all in, preparation started, packed). The glyph carries the state;
+   the green is a courtesy. */
+table.dense th.tickcol,table.dense td.tickcol{text-align:center;padding-left:3px;padding-right:3px;}
+.tick{display:inline-block;width:18px;height:18px;border:1.5px solid var(--muted);border-radius:4px;
+  font-size:13px;line-height:16px;text-align:center;color:var(--ok);font-weight:700;vertical-align:middle;}
+.tick.on{border-color:var(--ok);background:var(--ok-bg);}
+
+/* Planning: fixed column widths (style="width" on the header) with wrapping in the cells that give
+   room to the stage boxes - the dense table otherwise sizes every column to its longest value. */
+table.dense.report th.wrap,table.dense.report td.wrap{white-space:normal;overflow-wrap:anywhere;}
+
+/* Planning, live: a tick is a button; one the app's records set is locked (padlock tint, no hand
+   cursor); the comment box is a plain input that fits the cell. */
+button.tick{cursor:pointer;padding:0;background:var(--card);}
+button.tick:hover{border-color:var(--brand);}
+.tick.sys{background:var(--info-bg);border-color:#c5d8de;color:var(--brand);cursor:default;}
+textarea.plancmt{display:block;width:100%;min-height:38px;font:inherit;font-size:11.5px;line-height:1.3;
+  padding:3px 5px;border:1px solid var(--line);border-radius:6px;background:#fff;resize:vertical;
+  overflow:hidden;field-sizing:content;}
+textarea.plancmt:focus{border-color:var(--brand);outline:none;}
+
+/* Planning on screen (25 Sep 2026): one view, no sideways scroll. The table is laid out fixed at
+   100%, so the `w` on each header is a proportion of the width there is; the type steps down a
+   size, the cells tighten, and a header wraps onto at most two short lines instead of standing
+   tall. Below 960px (a phone) it keeps that width and scrolls sideways rather than squash. */
+table.dense.report.plan{table-layout:fixed;width:100%;min-width:960px;font-size:11.5px;}
+table.dense.report.plan th{padding:4px 4px;font-size:10px;letter-spacing:0;line-height:1.15;text-transform:none;
+  white-space:normal;overflow-wrap:normal;word-break:normal;vertical-align:bottom;}
+table.dense.report.plan td{padding:4px 4px;overflow-wrap:anywhere;}
+table.dense.report.plan td.num{white-space:nowrap;}
+table.dense.report.plan .chip{font-size:10px;padding:1px 5px;max-width:100%;white-space:normal;}
+table.dense.report.plan .sarrow{margin-left:2px;}
+table.dense.report.plan .tick{width:17px;height:17px;line-height:15px;font-size:12px;}
+table.dense.report.plan tfoot th{font-size:11px;}
+
+/* Planning's priority mark (22 Sep 2026): High / Medium / Low, asked for as a colour and given no
+   column - the letter sits in the order cell and the colour runs down the row's left edge. Dashed
+   and grey = no priority yet, which is most rows. Green is not one of the three: on this sheet
+   green means a stage is DONE. */
+.prio{display:inline-block;width:17px;height:17px;border:1.5px dashed var(--line);border-radius:4px;
+  font-size:11px;line-height:14px;text-align:center;font-weight:800;color:var(--muted);
+  background:var(--card);vertical-align:middle;padding:0;}
+button.prio{cursor:pointer;}
+button.prio:hover{border-color:var(--brand);}
+.prio.bad{border:1.5px solid var(--danger);background:var(--bad-bg);color:var(--danger);}
+.prio.warn{border:1.5px solid var(--warn);background:var(--warn-bg);color:var(--warn);}
+.prio.info{border:1.5px solid var(--brand);background:var(--info-bg);color:var(--brand);}
+table.dense.report tr.prio-bad td:first-child,
+table.dense.report tr.prio-warn td:first-child,
+table.dense.report tr.prio-info td:first-child{padding-left:12px;}
+table.dense.report tr.prio-bad  td:first-child{box-shadow:inset 5px 0 0 var(--danger);}
+table.dense.report tr.prio-warn td:first-child{box-shadow:inset 5px 0 0 var(--warn);}
+table.dense.report tr.prio-info td:first-child{box-shadow:inset 5px 0 0 var(--brand);}
+
+/* Planning, one day at a time (19 Sep 2026): the day strip above the filter bar. The big date and
+   its arrows borrow the Schedule board's dress (.schdate); the week ahead is a row of chips in the
+   bucket row's shape, the day on screen filled in. Every control here switches the sheet at once. */
+.plandate{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap;padding:10px 14px;margin-bottom:10px;}
+.daychips{display:flex;gap:6px;flex-wrap:wrap;}
+.daychips button{border:1.5px solid var(--line);background:var(--card);border-radius:10px;
+  padding:7px 11px;font-size:13px;font-weight:700;cursor:pointer;color:var(--txt);white-space:nowrap;min-height:34px;}
+.daychips button:hover{border-color:var(--brand);}
+.daychips button.on{background:var(--brand);border-color:var(--brand);color:#fff;}
+/* the server could not be reached and the sheet on screen is the device's copy - said in words */
+.plannote{background:var(--warn-bg);border:1px solid #f0d9ac;border-radius:var(--radius);padding:8px 12px;
+  font-size:13px;margin-bottom:10px;}
+
+/* Planning (24 Sep 2026): the sheet scrolls inside its own box so the column titles stay put at the
+   top of it and the three city subtotals at the bottom (fitPlan in mod-reports.js sizes the box to
+   the window). Each foot row's cells stick at their own `bottom`, set by fitPlan from the heights of
+   the rows under it - three rows all at bottom:0 would stack on one another, and a sticky <tfoot>
+   leaves gaps between its rows that the body shows through. */
+.planscroll{overflow:auto;-webkit-overflow-scrolling:touch;}
+.planscroll table.dense thead th{top:0;}
+.planscroll table.dense.report tfoot th{position:sticky;top:auto;z-index:6;border-top:1px solid var(--line);}
+.planscroll table.dense tfoot tr:first-child th{border-top:2px solid var(--line);}
+.planscroll table.dense tfoot tr.grand th{background:#d6e8ef;font-size:13px;}
+table.dense tfoot th.footlabel{text-align:left;white-space:nowrap;}
+table.dense tfoot .footnote{font-weight:400;font-size:11px;color:var(--muted);text-transform:none;letter-spacing:0;}
+/* tick to add up: a plain checkbox, and the bar above the sheet that carries the sum */
+table.dense th.selcol,table.dense td.selcol{text-align:center;padding-left:4px;padding-right:4px;}
+input.pickbox{width:17px;height:17px;margin:0;cursor:pointer;accent-color:var(--brand);vertical-align:middle;}
+.planpick{gap:14px;}
+.planpick .picksum{font-size:14px;white-space:nowrap;}
+.planpick .picksum b{font-size:16px;}
+
+/* Reports > Materials (24 Oct 2026): the date / city / type / "only orders with" strip, the day header
+   rows, and the blinds count in a large figure - the number the van is loaded by. */
+.matstrip{display:flex;flex-direction:column;gap:8px;padding:10px 14px;margin-bottom:10px;}
+.matrow{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;}
+.matrow .f{margin:0;font-size:12px;font-weight:700;color:var(--muted);display:flex;align-items:center;gap:6px;}
+.matrow input[type=date]{width:auto;min-height:34px;}
+.seg{display:inline-flex;flex-wrap:wrap;gap:6px;}
+.seg button{border:1.5px solid var(--line);background:var(--card);border-radius:10px;padding:6px 11px;font-size:13px;
+  font-weight:700;cursor:pointer;color:var(--txt);white-space:nowrap;min-height:34px;}
+.seg button:hover{border-color:var(--brand);}
+.seg button.on{background:var(--brand);border-color:var(--brand);color:#fff;}
+table.dense.report tr.grp td{background:#dfe8f2;font-weight:700;border-top:2px solid var(--line);}
+.bigfig{font-size:20px;font-weight:800;color:#a03a00;line-height:1;}
+table.dense.report td.num .bigfig{display:inline-block;}
+
+/* "Express" pill beside an order number - added by js/express.js */
+.xtag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:#c2410c;color:#fff;
+  font:800 10px/1.5 system-ui,sans-serif;letter-spacing:.04em;text-transform:uppercase;vertical-align:middle;white-space:nowrap;}
+/* "Repeat" pill: the same customer (name + address) has another order */
+.xtag.rtag{background:#6d28d9;cursor:help;}
+
+/* PO module: expandable orders, remarks column */
+table.rev tr.collapsed{display:none;}
+.revtoggle{border:0;background:none;cursor:pointer;font-size:13px;padding:0 4px 0 0;color:var(--brand);}
+table.rev td.remarkcell{min-width:170px;}
+table.rev td.remarkcell textarea{width:100%;min-height:34px;font:inherit;font-size:12px;resize:vertical;box-sizing:border-box;}
+
+/* Expense tracking */
+.expgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin-bottom:10px;}
+table.dense tr.exp-out td{background:var(--bad-bg);}
+table.dense tr.exp-watch td{background:var(--warn-bg);}
+
+.tablewrap{overflow-x:auto;}
+.exp-line{padding:9px 0;border-bottom:1px solid var(--line);}
+.exp-line:last-child{border-bottom:0;}
+
+/* Planning: optional end day of a range (10 Nov 2026) */
+.planuntil{display:flex;flex-direction:column;align-items:flex-start;gap:2px;margin-left:8px}
+.planuntil .btn{padding:0 6px}
+
+/* ---------------------------------------------------------------- ISR (13 Nov 2026)
+ * Production's simple view (#/production?view=isr): four numbered steps per card. */
+.btn.danger{background:var(--danger);color:#fff;border-color:var(--danger);}
+.isrpcard.isready{border-left:5px solid var(--ok);}
+.isrpq{display:flex;flex-direction:column;gap:8px;margin-top:10px;}
+.isrpstep{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.isrpn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;
+  background:var(--brand);color:#fff;font-size:12px;font-weight:700;flex:none;}
+.isrpl{font-weight:700;font-size:13px;min-width:120px;}
+.isrseg{display:flex;gap:4px;flex-wrap:wrap;}
+.isrprodline{margin-top:6px;font-size:13px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;}
+.subtabs a.btn{border-radius:999px;}
+
+/* ---------------------------------------------------------------- Fabric calculation (19 Nov 2026)
+ * #/fabcalc: one card per curtain, the result block tinted by how sure it is. */
+.fchead{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+.fchead .fcno{font-size:15px;white-space:nowrap;}
+.fchead input{flex:1;min-width:150px;max-width:360px;}
+.fchead .row{margin-left:auto;}
+.fcgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin:10px 0 6px;}
+.fccheck{display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;margin:4px 0;cursor:pointer;}
+.fccheck[hidden]{display:none;}
+.fccheck input{width:20px;height:20px;flex:none;}
+.fcres{border-radius:10px;padding:10px 12px;margin-top:8px;background:var(--info-bg);border:1px solid #c5d8de;}
+.fcres.warn{background:var(--warn-bg);border-color:#f0d9ac;}
+.fcres.bad{background:var(--bad-bg);border-color:#f2c3bd;}
+.fcres.wait{background:var(--mute-bg);border-color:var(--line);}
+.fcbig{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;}
+.fcbig .fcm{font-size:28px;font-weight:800;line-height:1.1;color:var(--brand-dark);font-variant-numeric:tabular-nums;}
+.fcwork{font-size:13px;margin-top:4px;overflow-wrap:anywhere;}
+.fcmsg{font-size:13px;margin-top:6px;font-weight:600;}
+.fcmsg.bad{color:var(--danger);}
+.fcmsg.warn{color:var(--warn);}
+.fcmsg.note{color:var(--muted);}
+table.fcopts{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px;}
+table.fcopts th{text-align:left;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em;padding:4px 6px;}
+table.fcopts td{padding:5px 6px;border-top:1px solid rgba(15,76,92,.12);}
+table.fcopts .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;}
+table.fcopts tr.pick td{font-weight:800;background:rgba(255,255,255,.6);}
+table.fcopts tr.pick td:first-child{box-shadow:inset 3px 0 0 var(--brand);}
+.fcyes{color:var(--ok);font-weight:700;white-space:nowrap;}
+.fcno2{color:var(--danger);font-weight:700;white-space:nowrap;}
+.fcfab{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;}
+.fcrules p{font-size:13px;margin:8px 0;line-height:1.5;}
+#fcrules summary{cursor:pointer;}
+.fcedge{color:var(--warn);font-weight:700;white-space:nowrap;}
+/* fabric code dropdown (searchable, free entry) and the roll width hint under its field */
+.fccombo{position:relative;}
+.fcdrop{position:absolute;left:0;top:100%;margin-top:4px;z-index:40;min-width:100%;width:max-content;
+  max-width:min(340px,calc(100vw - 40px));max-height:300px;overflow-y:auto;background:var(--card);
+  border:1.5px solid var(--brand);border-radius:10px;box-shadow:0 6px 18px rgba(0,0,0,.14);}
+.fcdrop[hidden]{display:none;}
+.fcopt{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:10px 12px;cursor:pointer;
+  font-size:14px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;}
+.fcopt:hover,.fcopt.hi{background:var(--info-bg);}
+.fcopt.fcnew{color:var(--brand);font-weight:700;}
+.fcdnote{padding:8px 12px;font-size:12px;color:var(--muted);}
+.fchint{font-size:12px;margin-top:4px;color:var(--muted);}
+.fchint:empty{display:none;}
+.fchint.warn{color:var(--warn);font-weight:600;}
+.fchint button{border:0;background:none;color:var(--brand);font-weight:700;text-decoration:underline;
+  padding:2px 4px;cursor:pointer;font-size:12px;font-family:inherit;}
+.fcstatus{font-size:12px;margin-top:2px;}
