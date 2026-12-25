@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0f4c5c">
+  <meta name="color-scheme" content="light">
+  <title>Handpicked Operations</title>
+  <link rel="stylesheet" href="./css/app.css?v=2026-12-25.1">
+  <link rel="stylesheet" href="./css/stepper.css?v=2026-12-25.1">
+  <link rel="stylesheet" href="./css/stepper-live.css?v=2026-12-25.1">
+</head>
+<body>
+
+<header id="hdr"></header>
+<nav class="tabs" id="tabs"></nav>
+
+<main id="main"></main>
+
+<div id="loading"><div class="spinner"></div><div id="loadmsg">Loading…</div></div>
+
+<footer style="text-align:center;padding:18px;font-size:11px;color:#5f7480">
+  Handpicked Operations · build <span id="build"></span>
+</footer>
+
+<!-- Native ES modules: no npm, no bundler, no transpiler. Served fine by GitHub Pages and by
+     `python -m http.server`, but they DO NOT work over file:// - open the preview URL, never the
+     file directly.
+
+     The import map is what makes a deploy actually take effect. Putting ?v= only on app.js below
+     versioned ONE file: every `import "./ui.js"` inside it resolved to an unversioned URL and came
+     straight back out of the browser cache, so a redeploy served new HTML around old modules and
+     the app half-updated. Mapping each module to a versioned URL here means bumping the version in
+     this file (and BUILD in js/config.js, which is only the label in the footer) re-fetches all of
+     them. Keep this list in step with the contents of js/.
+
+     The ?v= on the <script> tag below is NOT redundant with the map. An import map only governs
+     module SPECIFIER resolution - import statements and import() - so a script element's src is
+     parsed as an ordinary URL and never consulted against it. Drop the query there and app.js
+     becomes the one file the map cannot reach: it would come back from cache on the next deploy
+     while everything it imports updated around it. -->
+<script type="importmap">
+{
+  "imports": {
+    "./js/api.js": "./js/api.js?v=2026-12-25.1",
+    "./js/app.js": "./js/app.js?v=2026-12-25.1",
+    "./js/auth.js": "./js/auth.js?v=2026-12-25.1",
+    "./js/board.js": "./js/board.js?v=2026-12-25.1",
+    "./js/brand.js": "./js/brand.js?v=2026-12-25.1",
+    "./js/charts.js": "./js/charts.js?v=2026-12-25.1",
+    "./js/config.js": "./js/config.js?v=2026-12-25.1",
+    "./js/express.js": "./js/express.js?v=2026-12-25.1",
+    "./js/docs.js": "./js/docs.js?v=2026-12-25.1",
+    "./js/drawer.js": "./js/drawer.js?v=2026-12-25.1",
+    "./js/filters.js": "./js/filters.js?v=2026-12-25.1",
+    "./js/i18n.js": "./js/i18n.js?v=2026-12-25.1",
+    "./js/links.js": "./js/links.js?v=2026-12-25.1",
+    "./js/mod-audit.js": "./js/mod-audit.js?v=2026-12-25.1",
+    "./js/mod-comments.js": "./js/mod-comments.js?v=2026-12-25.1",
+    "./js/mod-dashboard.js": "./js/mod-dashboard.js?v=2026-12-25.1",
+    "./js/mod-finance.js": "./js/mod-finance.js?v=2026-12-25.1",
+    "./js/mod-home.js": "./js/mod-home.js?v=2026-12-25.1",
+    "./js/mod-chotu.js": "./js/mod-chotu.js?v=2026-12-25.1",
+    "./js/mod-inventory.js": "./js/mod-inventory.js?v=2026-12-25.1",
+    "./js/mod-production.js": "./js/mod-production.js?v=2026-12-25.1",
+    "./js/mod-menu.js": "./js/mod-menu.js?v=2026-12-25.1",
+    "./js/mod-prep.js": "./js/mod-prep.js?v=2026-12-25.1",
+    "./js/mod-reports.js": "./js/mod-reports.js?v=2026-12-25.1",
+    "./js/mod-roles.js": "./js/mod-roles.js?v=2026-12-25.1",
+    "./js/mod-expenses.js": "./js/mod-expenses.js?v=2026-12-25.1",
+    "./js/mod-schedule.js": "./js/mod-schedule.js?v=2026-12-25.1",
+    "./js/mod-stepper.js": "./js/mod-stepper.js?v=2026-12-25.1",
+    "./js/mod-stepper-live.js": "./js/mod-stepper-live.js?v=2026-12-25.1",
+    "./js/mod-status.js": "./js/mod-status.js?v=2026-12-25.1",
+    "./js/mod-transfer.js": "./js/mod-transfer.js?v=2026-12-25.1",
+    "./js/stepper-facts.js": "./js/stepper-facts.js?v=2026-12-25.1",
+    "./js/stepper-locate.js": "./js/stepper-locate.js?v=2026-12-25.1",
+    "./js/stepper-history.js": "./js/stepper-history.js?v=2026-12-25.1",
+    "./js/stepper-resched.js": "./js/stepper-resched.js?v=2026-12-25.1",
+    "./js/stepper-sync.js": "./js/stepper-sync.js?v=2026-12-25.1",
+    "./js/stepper-tookan.js": "./js/stepper-tookan.js?v=2026-12-25.1",
+    "./js/mod-isr.js": "./js/mod-isr.js?v=2026-12-25.1",
+    "./js/mod-tailors.js": "./js/mod-tailors.js?v=2026-12-25.1",
+    "./js/mod-reviews.js": "./js/mod-reviews.js?v=2026-12-25.1",
+    "./js/mod-rinv.js": "./js/mod-rinv.js?v=2026-12-25.1",
+    "./js/mod-punctuality.js": "./js/mod-punctuality.js?v=2026-12-25.1",
+    "./js/mod-fabcalc.js": "./js/mod-fabcalc.js?v=2026-12-25.1",
+    "./js/fabric-calc-core.js": "./js/fabric-calc-core.js?v=2026-12-25.1",
+    "./js/receive-nopo.js": "./js/receive-nopo.js?v=2026-12-25.1",
+    "./js/photos.js": "./js/photos.js?v=2026-12-25.1",
+    "./js/sync.js": "./js/sync.js?v=2026-12-25.1",
+    "./js/ui.js": "./js/ui.js?v=2026-12-25.1",
+    "./js/voice.js": "./js/voice.js?v=2026-12-25.1"
+  }
+}
+</script>
+<script type="module" src="./js/app.js?v=2026-12-25.1"></script>
+
+</body>
+</html>
